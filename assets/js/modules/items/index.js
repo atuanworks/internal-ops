@@ -4,6 +4,7 @@ import { el, clear, fmt, matchesAll, debounce, n, fold, STATUS } from '../../cor
 import { toast, confirm, empty, panel, banner, modal, field } from '../../core/ui.js';
 import * as excel from '../../core/excel.js';
 import * as st from '../../domain/stocktake.js';
+import { ghi } from '../../domain/activity.js';
 import { on } from '../../core/bus.js';
 
 const HEADER_SPEC = {
@@ -235,7 +236,7 @@ function mount({ view }) {
     if (!proceed) return;
 
     if (mode === 'replace') {
-      st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })));
+      st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel' });
     } else {
       for (const r of final) st.upsertItem(r);
     }
@@ -272,9 +273,13 @@ function mount({ view }) {
           onClick: () => {
             const name = nameIn.value.trim();
             if (!name) { toast('Nhập tên hàng', { kind: 'bad' }); return false; }
-            st.upsertItem({
-              code: codeIn.value.trim(), name,
-              bookQty: n(qtyIn.value, 0), location: locIn.value.trim(),
+            const code = codeIn.value.trim();
+            st.upsertItem({ code, name, bookQty: n(qtyIn.value, 0), location: locIn.value.trim() });
+            ghi(row ? 'danhmuc.sua' : 'danhmuc.them', {
+              code: code || row?.code || '',
+              detail: name,
+              truoc: row ? `${row.name}, sổ sách ${row.bookQty}` : null,
+              sau: `${name}, sổ sách ${n(qtyIn.value, 0)}`,
             });
             toast(row ? 'Đã lưu' : 'Đã thêm mã', { kind: 'ok' });
             paint();
@@ -293,6 +298,7 @@ function mount({ view }) {
     });
     if (!ok) return;
     if (row.item) st.items.remove(row.item._id);
+    ghi('danhmuc.xoa', { code: row.code, detail: row.name, truoc: `sổ sách ${row.bookQty}` });
     toast('Đã xóa', { kind: 'ok' });
     paint();
   }
@@ -306,7 +312,9 @@ function mount({ view }) {
       confirmLabel: 'Xóa hết', danger: true,
     });
     if (!ok) return;
+    const soMa = st.items.size;
     st.items.removeMany(st.items.all().map(i => i._id));
+    ghi('danhmuc.xoahet', { so: soMa, detail: `xóa hết ${soMa} mã`, truoc: `${soMa} mã`, sau: '0 mã' });
     toast('Đã xóa danh mục', { kind: 'ok' });
     paint();
   }

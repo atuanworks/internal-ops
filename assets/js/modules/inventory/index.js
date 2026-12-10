@@ -1,6 +1,6 @@
 // Kiểm kê: search, count, correct. Built for a phone held in one hand.
 
-import { el, clear, fmt, fmtTime, debounce, STATUS, n } from '../../core/util.js';
+import { el, clear, fmt, fmtTime, fmtDateTime, debounce, STATUS, n } from '../../core/util.js';
 import { toast, confirm, empty, banner, prompt } from '../../core/ui.js';
 import * as st from '../../domain/stocktake.js';
 import * as config from '../../core/config.js';
@@ -239,6 +239,16 @@ function mount({ view }) {
     ]);
   }
 
+  /** Câu đầy đủ cho tooltip: ai nhập, lúc nào, có sửa không. */
+  function nhanDayDu(entry) {
+    const phan = [`${entry.by || 'Không rõ người nhập'} lúc ${fmtDateTime(entry.at)}`];
+    if (entry.editedAt) {
+      phan.push(`sửa lần cuối bởi ${entry.editedBy || 'không rõ'} lúc ${fmtDateTime(entry.editedAt)}`);
+    }
+    if (entry.note) phan.push(`ghi chú: ${entry.note}`);
+    return phan.join(' — ');
+  }
+
   function historyChip(entry, { withName = false, onChange = paintAll } = {}) {
     const item = st.itemByCode(entry.code);
     const qty = el('input', {
@@ -260,7 +270,12 @@ function mount({ view }) {
       qty,
       entry.damaged ? el('span', { class: 'd', text: `+${fmt(entry.damaged)} hư` }) : null,
       entry.note ? el('i', { class: 'ph ph-note', title: entry.note }) : null,
-      el('span', { class: 'who', text: fmtTime(entry.at) }),
+      // Ai nhập, lúc nào. Nhiều người cùng kiểm một mã thì phải phân biệt được.
+      el('span', {
+        class: 'who',
+        text: `${entry.by || '—'} · ${fmtTime(entry.at)}`,
+        title: nhanDayDu(entry),
+      }),
       el('button', {
         class: 'x', type: 'button', 'aria-label': 'Xóa lần nhập này',
         onclick: async () => {
@@ -298,6 +313,8 @@ function mount({ view }) {
   }
 
   function whoBanner() {
+    // Đã đăng nhập thì tên lấy từ tài khoản, không hỏi nữa.
+    if (config.whoamiId()) return null;
     if (config.get('userName')) return null;
     return banner('Chưa đặt tên người kiểm, nên các lần nhập sẽ không biết của ai.', {
       kind: 'info',

@@ -59,8 +59,21 @@ export function isShared() {
   return Boolean(state.workspace && state.workspaceKey);
 }
 
+/**
+ * Tên người đang thao tác. Ưu tiên tài khoản đã đăng nhập; chế độ dùng một
+ * mình trên máy thì lấy tên tự đặt trong Cài đặt.
+ * Đây chỉ là tên hiển thị. Vết chính thức do máy chủ đóng dấu khi ghi.
+ */
 export function whoami() {
+  const session = db.read('auth', null);
+  const name = session?.user?.name || session?.user?.username;
+  if (name) return String(name);
   return state.userName?.trim() || 'Chưa đặt tên';
+}
+
+/** Id tài khoản đang đăng nhập, rỗng nếu dùng một mình. */
+export function whoamiId() {
+  return db.read('auth', null)?.user?.id || '';
 }
 
 export { DEFAULTS };

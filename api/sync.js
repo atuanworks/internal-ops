@@ -5,9 +5,9 @@
 // Collections to pull are whatever the client pushed, plus COLLECTIONS from env
 // (comma separated) so a device that has nothing yet still receives everything.
 
-import { handler, getDb, auth, safeName, body, clean, unclean, ensureIndexes, canWrite, HttpError } from './_lib.js';
+import { handler, getDb, auth, safeName, body, clean, stamp, unclean, ensureIndexes, canWrite, HttpError } from './_lib.js';
 
-const DEFAULT_COLLECTIONS = ['items', 'counts', 'adjust'];
+const DEFAULT_COLLECTIONS = ['items', 'counts', 'adjust', 'activity'];
 const MAX_PULL = 20000;
 
 function wanted(pushedNames) {
@@ -39,7 +39,7 @@ export default handler(async (req, res) => {
     await ensureIndexes(db, name);
     const ops = [];
     for (const raw of records) {
-      const doc = clean(raw, workspace);
+      const doc = stamp(clean(raw, workspace), user);
       if (!doc) continue;
       ops.push({
         updateOne: {
@@ -53,8 +53,15 @@ export default handler(async (req, res) => {
                   { $mergeObjects: ['$$ROOT', doc] },
                 ],
               },
+              // Người tạo bản ghi đầu tiên phải giữ nguyên: lần ghi sau chỉ
+              // cập nhật người sửa gần nhất, không đè lên người tạo.
+              keepCreated: {
+                _createdBy: { $ifNull: ['$_createdBy', doc._createdBy] },
+                _createdByName: { $ifNull: ['$_createdByName', doc._createdByName] },
+                _createdAt: { $ifNull: ['$_createdAt', doc._createdAt] },
+              },
             },
-          }, { $replaceRoot: { newRoot: '$merged' } }],
+          }, { $replaceRoot: { newRoot: { $mergeObjects: ['$merged', '$keepCreated'] } } }],
           upsert: true,
         },
       });

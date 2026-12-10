@@ -4,8 +4,9 @@
 
 import { collection } from '../core/store.js';
 import * as config from '../core/config.js';
-import { n, statusOf, daysSince, codeFromName, uid, matchesAll } from '../core/util.js';
+import { n, statusOf, daysSince, codeFromName, uid, matchesAll, fmtTime } from '../core/util.js';
 import { emit } from '../core/bus.js';
+import { ghi } from './activity.js';
 
 export const items  = collection('items');   // { _id, code, name, bookQty, location, unit, adhoc }
 export const counts = collection('counts');  // { _id, code, ok, damaged, note, by, at, device }
@@ -42,7 +43,7 @@ export function addAdhocItem(name, { code } = {}) {
   const wanted = (code || codeFromName(name)).toUpperCase();
   const existing = itemByCode(wanted);
   if (existing) return existing;
-  return items.put({
+  const rec = items.put({
     code: wanted,
     name: String(name).trim(),
     bookQty: 0,
@@ -50,10 +51,20 @@ export function addAdhocItem(name, { code } = {}) {
     adhoc: true,
     createdAt: new Date().toISOString(),
   });
+  ghi('kiem.hangmoi', { code: wanted, detail: String(name).trim() });
+  return rec;
 }
 
-export function replaceItems(records) {
+export function replaceItems(records, { nguon = '' } = {}) {
+  const cu = items.all().length;
+  const tong = records.reduce((s, r) => s + n(r.bookQty, 0), 0);
   items.replaceAll(records);
+  ghi('danhmuc.nap', {
+    so: records.length,
+    truoc: `${cu} mã`,
+    sau: `${records.length} mã, sổ sách ${tong}`,
+    detail: nguon ? `thay toàn bộ danh mục từ ${nguon}` : 'thay toàn bộ danh mục',
+  });
   emit('stocktake:items-replaced', { count: records.length });
 }
 
@@ -69,8 +80,15 @@ export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
     damaged: dmgQty,
     note: String(note || '').trim(),
     by: config.whoami(),
+    byId: config.whoamiId(),
     device: config.get('deviceId'),
     at: new Date().toISOString(),
+  });
+  ghi('kiem.them', {
+    code,
+    so: okQty,
+    detail: [okQty ? `đủ ${okQty}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
+      .filter(Boolean).join(', '),
   });
   emit('stocktake:counted', { code, entry: rec });
   return rec;
@@ -85,6 +103,13 @@ export function editCount(id, patch) {
   if (patch.note !== undefined) next.note = String(patch.note).trim();
   next.editedAt = new Date().toISOString();
   next.editedBy = config.whoami();
+  next.editedById = config.whoamiId();
+  ghi('kiem.sua', {
+    code: cur.code,
+    truoc: `đủ ${cur.ok || 0}, hư ${cur.damaged || 0}`,
+    sau: `đủ ${next.ok || 0}, hư ${next.damaged || 0}`,
+    detail: 'sửa lần nhập lúc ' + fmtTime(cur.at),
+  });
   return counts.put(next);
 }
 
@@ -92,6 +117,11 @@ export function removeCount(id) {
   const cur = counts.byId(id);
   if (!cur) return false;
   counts.remove(id);
+  ghi('kiem.xoa', {
+    code: cur.code,
+    truoc: `đủ ${cur.ok || 0}, hư ${cur.damaged || 0}`,
+    detail: 'xóa lần nhập lúc ' + fmtTime(cur.at),
+  });
   emit('stocktake:counted', { code: cur.code, entry: null });
   return true;
 }
@@ -239,6 +269,9 @@ export function searchItems(query, { limit = 40 } = {}) {
 export function setDisposal(code, qty) {
   const existing = adjust.find(a => a.code === code);
   const value = n(qty, 0);
+  const truoc = existing ? n(existing.disposal, 0) : 0;
+  if (truoc === value) return existing || null;
+  ghi('chot.thanhly', { code, so: value, truoc: String(truoc), sau: String(value) });
   if (existing) return adjust.put({ ...existing, disposal: value });
   return adjust.put({ _id: uid('adj'), code, disposal: value });
 }

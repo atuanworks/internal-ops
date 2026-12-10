@@ -32,6 +32,7 @@ import dashboard from './dashboard/index.js';
 import inventory from './inventory/index.js';
 import items from './items/index.js';
 import closing from './closing/index.js';
+import activity from './activity/index.js';
 import users from './users/index.js';
 
 export const APPS = [
@@ -43,7 +44,7 @@ export const APPS = [
     accent: 'var(--a-600)',
     roles: ['admin'],              // chức năng này dành cho admin
     order: 10,
-    screens: [dashboard, inventory, items, closing],
+    screens: [dashboard, inventory, items, closing, activity],
   },
   {
     id: 'hethong',

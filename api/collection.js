@@ -3,7 +3,7 @@
 //   POST   /api/collection?name=items        { records: [...] }  upsert
 //   DELETE /api/collection?name=items        { ids: [...] }      hard delete
 
-import { handler, getDb, auth, safeName, body, clean, unclean, ensureIndexes, assertWrite, HttpError } from './_lib.js';
+import { handler, getDb, auth, safeName, body, clean, stamp, unclean, ensureIndexes, assertWrite, HttpError } from './_lib.js';
 
 const MAX_BATCH = 2000;
 
@@ -29,7 +29,7 @@ export default handler(async (req, res) => {
 
     const ops = [];
     for (const raw of records) {
-      const doc = clean(raw, workspace);
+      const doc = stamp(clean(raw, workspace), user);
       if (!doc) continue;
       ops.push({
         updateOne: {
@@ -44,8 +44,15 @@ export default handler(async (req, res) => {
                   { $mergeObjects: ['$$ROOT', doc] },
                 ],
               },
+              // Người tạo bản ghi đầu tiên phải giữ nguyên: lần ghi sau chỉ
+              // cập nhật người sửa gần nhất, không đè lên người tạo.
+              keepCreated: {
+                _createdBy: { $ifNull: ['$_createdBy', doc._createdBy] },
+                _createdByName: { $ifNull: ['$_createdByName', doc._createdByName] },
+                _createdAt: { $ifNull: ['$_createdAt', doc._createdAt] },
+              },
             },
-          }, { $replaceRoot: { newRoot: '$merged' } }],
+          }, { $replaceRoot: { newRoot: { $mergeObjects: ['$merged', '$keepCreated'] } } }],
           upsert: true,
         },
       });
@@ -60,6 +67,10 @@ export default handler(async (req, res) => {
   }
 
   if (req.method === 'DELETE') {
+    // Nhật ký chỉ ghi thêm. Xóa được nhật ký thì nó không còn là bằng chứng.
+    if (name === 'activity') {
+      throw new HttpError(403, 'Không xóa được nhật ký hoạt động');
+    }
     assertWrite(user, name);
     const payload = await body(req);
     const ids = (Array.isArray(payload.ids) ? payload.ids : []).map(id => `${workspace}:${id}`);

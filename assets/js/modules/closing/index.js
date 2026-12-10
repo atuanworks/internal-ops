@@ -4,6 +4,8 @@ import { el, clear, fmt, fmtSigned, fmtDate, fmtDateTime, n, STATUS } from '../.
 import { panel, empty, toast, pills, confirm } from '../../core/ui.js';
 import * as excel from '../../core/excel.js';
 import * as st from '../../domain/stocktake.js';
+import { ghi } from '../../domain/activity.js';
+import * as nk from '../../domain/activity.js';
 import * as config from '../../core/config.js';
 import { on } from '../../core/bus.js';
 import { go } from '../../core/registry.js';
@@ -224,12 +226,13 @@ function mount({ view }) {
     const detailSheet = {
       name: 'Chi tiết nhập',
       freeze: 'A2',
-      cols: [20, 22, 40, 8, 8, 30, 18, 18],
+      cols: [20, 22, 40, 8, 8, 30, 18, 18, 18],
       aoa: [
-        ['Thời điểm', 'Mã tài sản', 'Tên hàng', 'Đủ', 'Hư', 'Ghi chú', 'Người kiểm', 'Sửa lúc'],
+        ['Thời điểm', 'Mã tài sản', 'Tên hàng', 'Đủ', 'Hư', 'Ghi chú', 'Người kiểm', 'Sửa lúc', 'Người sửa'],
         ...entries.map(c => [
           fmtDateTime(c.at), c.code, st.itemByCode(c.code)?.name || '', c.ok, c.damaged, c.note, c.by || '',
           c.editedAt ? fmtDateTime(c.editedAt) : '',
+          c.editedBy || '',
         ]),
       ],
     };
@@ -253,8 +256,29 @@ function mount({ view }) {
       ],
     };
 
+    // Sheet 5: Nhật ký - ai làm gì lúc nào, để đối chiếu khi có tranh cãi.
+    const nhatKy = nk.ganDay({ limit: 5000 });
+    const logSheet = {
+      name: 'Nhật ký',
+      freeze: 'A2',
+      cols: [20, 22, 22, 36, 20, 20, 18],
+      aoa: [
+        ['Thời điểm', 'Việc', 'Mã tài sản', 'Nội dung', 'Trước', 'Sau', 'Người làm'],
+        ...nhatKy.map(r => [
+          fmtDateTime(r.at),
+          nk.VIEC[r.viec]?.nhan || r.viec,
+          r.code || '',
+          r.detail || '',
+          r.truoc || '',
+          r.sau || '',
+          r.by || '',
+        ]),
+      ],
+    };
+
     try {
-      excel.writeWorkbook(title, [summarySheet, nameSheet, detailSheet, closing]);
+      excel.writeWorkbook(title, [summarySheet, nameSheet, detailSheet, closing, logSheet]);
+      ghi('chot.xuat', { detail: title, so: rows.length });
       toast(`Đã xuất ${title}`, { kind: 'ok', ms: 5000 });
     } catch (err) {
       toast(err.message || 'Xuất Excel thất bại', { kind: 'bad', ms: 6000 });

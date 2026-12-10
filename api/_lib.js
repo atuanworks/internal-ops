@@ -123,6 +123,8 @@ export async function auth(req) {
  *   WRITE_POLICY=items:manager,counts:staff,adjust:manager
  */
 const DEFAULT_POLICY = { items: 'manager', adjust: 'manager', users: 'admin' };
+// Nhật ký: mọi tài khoản đều ghi thêm được (staff nhập kiểm cũng phải ghi được),
+// nên không đặt mức quyền riêng. Xóa thì chặn ở api/collection.js.
 const RANK = { admin: 3, manager: 2, staff: 1 };
 
 export function canWrite(user, collection) {
@@ -172,6 +174,25 @@ export async function body(req) {
 }
 
 /** Strip anything that could confuse Mongo or let a client overwrite plumbing. */
+/**
+ * Đóng dấu danh tính lên bản ghi, lấy từ token chứ không lấy từ dữ liệu client
+ * gửi lên. Client sửa được localStorage của chính nó, nên tên người ghi trong
+ * đó không đáng tin. Mấy trường `_by*` này là bản ghi nhận chính thức.
+ */
+export function stamp(doc, user) {
+  if (!doc || !user) return doc;
+  const at = new Date().toISOString();
+  doc._by = user.id || '';
+  doc._byName = user.name || user.username || '';
+  doc._byAt = at;
+  if (!doc._createdBy) {
+    doc._createdBy = doc._by;
+    doc._createdByName = doc._byName;
+    doc._createdAt = at;
+  }
+  return doc;
+}
+
 export function clean(record, workspace) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
   const id = String(record._id || '').trim();
@@ -179,7 +200,10 @@ export function clean(record, workspace) {
 
   const out = {};
   for (const [k, v] of Object.entries(record)) {
+    // Client không được tự khai mình là ai: các trường _by* do máy chủ đặt.
     if (k.startsWith('$') || k.includes('.') || k === '_ws' || k === '_srv') continue;
+    if (k === '_by' || k === '_byName' || k === '_byAt' || k === '_createdBy'
+        || k === '_createdByName' || k === '_createdAt') continue;
     if (typeof v === 'function' || v === undefined) continue;
     out[k] = v;
   }
@@ -192,8 +216,19 @@ export function clean(record, workspace) {
 
 /** Shape sent back to the client: the plumbing fields are dropped. */
 export function unclean(doc) {
-  const { _id, _key, _ws, _srv, ...rest } = doc;
-  return { ...rest, _id: _key };
+  const { _id, _key, _ws, _srv, _by, _byName, _byAt,
+          _createdBy, _createdByName, _createdAt, ...rest } = doc;
+  return {
+    ...rest,
+    _id: _key,
+    // Vết do máy chủ ghi, client chỉ đọc.
+    savedBy: _by || '',
+    savedByName: _byName || '',
+    savedAt: _byAt || '',
+    createdBy: _createdBy || '',
+    createdByName: _createdByName || '',
+    createdAt: _createdAt || rest.createdAt || '',
+  };
 }
 
 export function handler(fn) {
