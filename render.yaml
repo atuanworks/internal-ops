@@ -1,0 +1,29 @@
+# Blueprint Render cho kiemke-web (quản lý nội bộ / kiểm kê tài sản).
+# Áp dụng: dashboard.render.com -> New -> Blueprint, hoặc `render blueprint launch` bằng CLI.
+# Web + API chạy chung một tiến trình dev-server.mjs (phục vụ cả file tĩnh lẫn api/).
+services:
+  - type: web
+    name: kiemke-web
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev
+    startCommand: node dev-server.mjs
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Render chỉ mở cổng vào đúng địa chỉ này; mặc định 127.0.0.1 sẽ không vào được.
+      - key: HOST
+        value: 0.0.0.0
+      - key: MONGODB_DB
+        value: quanly
+      - key: WORKSPACE
+        value: main
+      # Tự sinh khóa ký token đăng nhập khi áp blueprint (≥ 24 ký tự).
+      - key: AUTH_SECRET
+        generateValue: true
+      # MongoDB Atlas URI. sync: false = điền tay trong Dashboard khi áp blueprint,
+      # KHÔNG lưu vào repo. Để trống thì server tự dựng MongoDB trong bộ nhớ
+      # (tắt/restart là mất dữ liệu — chỉ hợp chạy thử).
+      - key: MONGODB_URI
+        sync: false
