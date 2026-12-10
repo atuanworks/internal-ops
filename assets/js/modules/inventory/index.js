@@ -207,7 +207,7 @@ function mount({ view, params }) {
     }));
   }
 
-  function paintList({ reorder = false, focusAfter = null, focusCode = null } = {}) {
+  function paintList({ reorder = false } = {}) {
     clear(listHost);
     const allRows = st.summary();
     const sameNames = st.sameNameMap(allRows);
@@ -267,7 +267,7 @@ function mount({ view, params }) {
       el('span', { class: 'r-num', text: 'Sổ sách' }),
       el('span', { class: 'r-num', text: 'Đã kiểm' }),
       el('span', { class: 'r-status', text: 'Tình trạng' }),
-      el('span', { class: 'r-input', text: 'Nhập thêm' }),
+      el('span', { class: 'r-input', text: 'Đếm' }),
       el('span', { class: 'r-who', text: 'Người kiểm' }),
       el('span', { class: 'r-caret' }),
     ]));
@@ -276,8 +276,6 @@ function mount({ view, params }) {
       listHost.append(el('div', { class: 'inv-more small muted', text: `Đang hiện ${fmt(rows.length)} / ${fmt(total)} mã. Gõ tìm hoặc chọn bộ lọc để thấy các mã còn lại.` }));
     }
 
-    if (focusAfter) focusNextInput(focusAfter);
-    if (focusCode) focusInputOf(focusCode);
     paintDetail();
   }
 
@@ -326,30 +324,7 @@ function mount({ view, params }) {
     after?.();
   }
 
-  /** Đưa con trỏ xuống ô nhập của dòng kế tiếp sau mã vừa nhập. */
-  function focusNextInput(code) {
-    requestAnimationFrame(() => {
-      const inputs = [...listHost.querySelectorAll('.row-qty')];
-      const i = inputs.findIndex(x => x.dataset.code === code);
-      const next = i >= 0 ? inputs[i + 1] : inputs[Math.min(lastFocusIndex, inputs.length - 1)];
-      if (!next) return;
-      next.focus({ preventScroll: true });
-      next.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
-    });
-  }
-  let lastFocusIndex = 0;
-
-  /** Đưa con trỏ vào ô nhập của một mã cụ thể. */
-  function focusInputOf(code) {
-    requestAnimationFrame(() => {
-      const inp = [...listHost.querySelectorAll('.row-qty')].find(x => x.dataset.code === code);
-      if (!inp) return;
-      inp.focus({ preventScroll: true });
-      inp.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
-    });
-  }
-
-  /** Một dòng trong bảng. Bấm vào dòng mở chi tiết, gõ số + Enter để nhập nhanh. */
+  /** Một dòng trong bảng. Bấm vào dòng mở chi tiết; máy tính có thêm nút +1 và Nhập số. */
   function rowEl(row, sameNames) {
     const key = st.nameKey(row.name);
     const peerCount = key ? Math.max(0, (sameNames?.get(key) || []).length - 1) : 0;
@@ -357,34 +332,23 @@ function mount({ view, params }) {
     const last = entries[0];
     const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
 
+    // Cột "Đếm" trên máy tính: hai nút rõ nghĩa thay cho ô gõ số.
+    //   +1       : cộng một cái ngay, dùng khi đếm từng cái.
+    //   Nhập số  : mở ngăn bên phải để nhập nhiều cái, hư, ghi chú.
     const locked = st.isClosed() || !st.canCount();
-    const qtyIn = el('input', {
-      class: 'input row-qty', type: 'number', inputmode: 'numeric', step: '1',
-      placeholder: locked ? '—' : '+ số', enterkeyhint: 'next',
-      disabled: locked ? '' : null,
-      'aria-label': `Nhập thêm số đếm cho ${row.name}`,
-      'data-code': row.code,
-    });
-    qtyIn.addEventListener('click', e => e.stopPropagation());
-    qtyIn.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const v = Math.round(n(qtyIn.value, 0));
-        const inputs = [...listHost.querySelectorAll('.row-qty')];
-        lastFocusIndex = Math.max(0, inputs.indexOf(qtyIn));
-        if (!v) { focusNextInput(row.code); return; }
-        const nextCode = inputs[inputs.indexOf(qtyIn) + 1]?.dataset.code || null;
-        ghiSo(row, sameNames, { ok: v }, () => { paintStats(); paintRecent(); paintList({ focusCode: nextCode }); });
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const inputs = [...listHost.querySelectorAll('.row-qty')];
-        const i = inputs.indexOf(qtyIn) + (e.key === 'ArrowDown' ? 1 : -1);
-        inputs[i]?.focus();
-        inputs[i]?.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Escape') {
-        qtyIn.value = ''; qtyIn.blur();
-      }
-    });
+    const quick = el('span', { class: 'r-input' }, locked ? [el('span', { class: 'r-quick-lock', text: '—' })] : [
+      el('button', {
+        class: 'r-plus1', type: 'button', title: `Cộng 1 cái cho ${row.name}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          ghiSo(row, sameNames, { ok: 1 }, () => { paintStats(); paintRecent(); paintList(); });
+        },
+      }, ['+1']),
+      el('button', {
+        class: 'r-more', type: 'button', title: 'Nhập số lượng, hư, ghi chú',
+        onclick: (e) => { e.stopPropagation(); openDetail(row.code); },
+      }, ['Nhập số']),
+    ]);
 
     const open = () => openDetail(row.code);
     return el('div', {
@@ -416,7 +380,7 @@ function mount({ view, params }) {
         el('span', { class: `chip ${STATUS[row.status].chip}`, text: statusText(row) }),
         el('span', { class: 'r-ratio num', text: row.adhoc ? fmt(row.counted) : `${fmt(row.counted)}/${fmt(row.bookQty)}` }),
       ]),
-      el('span', { class: 'r-input' }, [qtyIn]),
+      quick,
       el('span', { class: 'r-who', title: nguoi.join(', ') }, last ? [
         el('i', { class: 'ph-bold ph-check-circle' }),
         el('span', { class: 'r-who-name', text: nguoi.length > 1 ? `${nguoi[0]} +${nguoi.length - 1}` : nguoi[0] }),
@@ -1233,9 +1197,7 @@ function mount({ view, params }) {
       const a = document.activeElement;
       const dangGo = a && (listHost.contains(a) || drawer.contains(a)) && a.matches('input') && a.value !== '';
       if (dangGo) return;
-      const focusCode = a?.classList?.contains('row-qty') ? a.dataset.code : null;
       paintList();
-      if (focusCode) listHost.querySelector(`.row-qty[data-code="${CSS.escape(focusCode)}"]`)?.focus({ preventScroll: true });
     }),
     on('stocktake:items-replaced', () => { frozenOrder = null; paintAll(); }),
     on('stocktake:closed', () => paintAll()),
