@@ -1,6 +1,6 @@
 // Danh mục: nạp danh sách từ Excel, xem, sửa, xóa.
 
-import { el, clear, fmt, matchesAll, debounce, n, STATUS } from '../../core/util.js';
+import { el, clear, fmt, matchesAll, debounce, n, fold, STATUS } from '../../core/util.js';
 import { toast, confirm, empty, panel, banner, modal, field } from '../../core/ui.js';
 import * as excel from '../../core/excel.js';
 import * as st from '../../domain/stocktake.js';
@@ -24,6 +24,18 @@ const MODULE = {
   badge: () => st.items.size || null,
   mount,
 };
+
+/**
+ * Dòng tổng kết cuối bảng ("TỔNG CỘNG", "Cộng", "Total") không phải hàng hóa.
+ * Nhận ra bằng: không có mã tài sản, và tên là một trong các từ tổng kết.
+ * Nếu nuốt nhầm dòng này thì tổng số lượng bị cộng gấp đôi.
+ */
+const TONG_KET = /^(tong|tong cong|tong so|tong so luong|cong|cong don|total|sum|subtotal|grand total)\b/;
+
+function laDongTongKet(row) {
+  if (String(row.code || '').trim()) return false;
+  return TONG_KET.test(fold(String(row.name || '')).trim());
+}
 
 function mount({ view }) {
   let query = '';
@@ -135,8 +147,10 @@ function mount({ view }) {
 
   /* ---------- actions ---------- */
 
-  async function importExcel({ mode }) {
-    const file = await excel.pickFile();
+  // `file` để trống thì mở hộp thoại chọn file. Truyền sẵn file vào được
+  // dùng khi kéo thả, và khi chạy thử tự động.
+  async function importExcel({ mode, file = null }) {
+    if (!file) file = await excel.pickFile();
     if (!file) return;
     let sheets;
     try {
@@ -185,6 +199,8 @@ function mount({ view }) {
 
     // Clean up: drop empty rows, drop rows that are clearly a header repeat.
     records = records.filter(r => (r.code || r.name) && !/^(ma|ma tai san|code)$/i.test(r.code || ''));
+    const tongKet = records.filter(laDongTongKet).length;
+    records = records.filter(r => !laDongTongKet(r));
     if (!records.length) { toast('Không thấy dòng dữ liệu nào trong file', { kind: 'bad', ms: 5000 }); return; }
 
     // Merge duplicate codes by summing quantities, keeping every location.
@@ -209,6 +225,7 @@ function mount({ view }) {
       message: `Đọc được ${fmt(final.length)} mã, tổng số lượng sổ sách ${fmt(totalQty)}.`,
       detail: [
         dupes ? `${dupes} dòng trùng mã đã được gộp lại và cộng số lượng.` : '',
+        tongKet ? `Đã bỏ qua ${tongKet} dòng tổng cộng ở cuối bảng.` : '',
         assumed ? 'File không có dòng tiêu đề rõ ràng nên app hiểu cột 1 là Mã, cột 2 là Tên, cột 3 là Số lượng.' : '',
         mode === 'replace' ? 'Danh mục cũ sẽ bị thay. Số đã kiểm vẫn giữ nguyên theo mã.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
       ].filter(Boolean).join(' '),
@@ -225,6 +242,9 @@ function mount({ view }) {
     toast(`Đã nạp ${fmt(final.length)} mã`, { kind: 'ok', ms: 4000 });
     paint();
   }
+
+  // Cho phép chạy thử tự động: window.__kiemke.importExcel({ mode, file })
+  if (typeof window !== 'undefined') window.__kiemke = { importExcel };
 
   function addManual() { editItem(null); }
 

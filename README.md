@@ -241,6 +241,23 @@ lạ, hết hạn, email chưa xác minh), cộng một bài lấy khóa thật 
 
 ---
 
+
+### File Excel mẫu để thử
+
+`mau/danh-muc-mau.xlsx` dựng lại đúng kiểu file xuất từ phần mềm kế toán, kèm
+các tình huống hay làm hỏng việc nạp:
+
+| Trong file | App phải xử lý |
+|---|---|
+| 3 dòng tiêu đề công ty trước dòng tên cột | tự dò đúng dòng tên cột |
+| Cột STT đứng trước cột mã | lấy đúng cột mã, không lấy số thứ tự |
+| `NTT-004` xuất hiện 2 lần | gộp lại, cộng số lượng |
+| `Hộp 2030`, `Hộp 2000x30` | tên nhìn như số vẫn giữ nguyên, không lẫn nhau |
+| Ô số lượng bỏ trống | tính là 0, không làm hỏng tổng |
+| Dòng `TỔNG CỘNG` cuối bảng | bỏ qua, nếu không tổng sẽ gấp đôi |
+
+Nạp đúng phải ra **28 mã, tổng sổ sách 2.868**.
+
 ## 8. Giới hạn cần biết
 
 - Chưa thử trên iPhone thật, chỉ thử trên trình duyệt máy tính thu nhỏ.
