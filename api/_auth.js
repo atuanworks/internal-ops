@@ -71,8 +71,17 @@ export async function usersColl() {
   const db = await getDb();
   await ensureIndexes(db, 'users');
   const coll = db.collection('users');
+  // Chỉ mục cũ dạng sparse vẫn ôm cả tài khoản Google (không có username) với
+  // username = null, nên người thứ hai vào bằng Google bị E11000. Bỏ nó đi.
+  if (globalThis.__usersIndexed) return coll;
+  globalThis.__usersIndexed = true;
+  await coll.dropIndex('ws_username').catch(() => {});
   try {
-    await coll.createIndex({ _ws: 1, username: 1 }, { unique: true, sparse: true, name: 'ws_username' });
+    // Chỉ bắt trùng khi thật sự có username (tài khoản mật khẩu).
+    await coll.createIndex({ _ws: 1, username: 1 }, {
+      unique: true, name: 'ws_username_str',
+      partialFilterExpression: { username: { $type: 'string' } },
+    });
     await coll.createIndex({ _ws: 1, email: 1 }, { sparse: true, name: 'ws_email' });
   } catch { /* index already there */ }
   return coll;
