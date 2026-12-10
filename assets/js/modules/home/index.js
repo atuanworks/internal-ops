@@ -2,6 +2,7 @@
 
 import { el, mount, fmt } from '../../core/util.js';
 import * as auth from '../../core/auth.js';
+import * as perms from '../../core/perms.js';
 import * as config from '../../core/config.js';
 import * as st from '../../domain/stocktake.js';
 
@@ -124,7 +125,7 @@ export function renderHome({ view, apps, go }) {
             badge: t.items ? `${pct}%` : null,
             onClick: () => go('kiemke/tongquan'),
           }),
-          ...(auth.can('admin') || auth.can('manager') ? [shortcutTile({
+          ...(perms.can('nhatky') ? [shortcutTile({
             title: 'Nhật ký thao tác',
             tagline: 'Lịch sử ai nạp danh mục, nhập số, sửa hoặc xóa lúc nào',
             icon: 'ph-clock-counter-clockwise',

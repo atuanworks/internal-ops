@@ -40,7 +40,13 @@ export function listApps() { return apps.filter(a => allowed(a) && canApp(a.id))
 export function allApps() { return [...apps]; }
 export function appById(id) { return apps.find(a => a.id === id) ?? null; }
 
+// Màn hình gắn với một quyền (perm) thì xét theo phân quyền của nhóm,
+// quản trị chỉnh được. Không có perm thì xét theo roles như cũ.
+let canPerm = () => true;
+export function setPermCheck(fn) { canPerm = fn; }
+
 function allowed(entry) {
+  if (entry?.perm) return canPerm(entry.perm);
   if (!entry?.roles || !entry.roles.length) return true;
   return entry.roles.some(role => canRole(role));
 }

@@ -5,6 +5,8 @@ import { on } from './core/bus.js';
 import * as config from './core/config.js';
 import { hideLogin, showLogin } from './core/login.js';
 import * as people from './core/people.js';
+import * as perms from './core/perms.js';
+import { isPending, showPending } from './core/pending.js';
 import * as chiNhanh from './domain/branches.js';
 import * as registry from './core/registry.js';
 import { openSettings } from './core/settings.js';
@@ -147,33 +149,25 @@ function openAccount() {
       {
         label: 'Đăng xuất',
         class: 'btn-danger',
-        onClick: async ({ close }) => {
-          console.log('Đăng xuất clicked'); // Debug
-
-          // Đừng đóng modal ngay, chờ xác nhận trước
+        // Hộp xác nhận dùng chung khung hộp thoại với hộp Tài khoản. Không cho
+        // nút này tự đóng khung, nếu không nó đóng luôn hộp xác nhận vừa mở và
+        // câu trả lời luôn thành "Hủy", nên bấm mãi không đăng xuất được.
+        closes: false,
+        onClick: async () => {
           const ok = await confirm({
             title: 'Đăng xuất',
             message: 'Đăng xuất khỏi máy này?',
-            detail: 'Dữ liệu trên máy sẽ được xóa. Hãy đảm bảo đã đồng bộ lên server nếu cần.',
+            detail: 'App gửi nốt số chưa đồng bộ lên máy chủ rồi mới đăng xuất.',
             confirmLabel: 'Đăng xuất',
             danger: true,
           });
-
-          console.log('Confirm result:', ok); // Debug
           if (!ok) return;
-
-          // Đóng modal settings
-          close();
-
-          // Thực hiện đăng xuất
-          console.log('Signing out...'); // Debug
+          // Gửi nốt số còn nằm trên máy, để không bị tính cho người đăng nhập sau.
+          try { await syncNow({ silent: true }); } catch { /* mất mạng: vẫn cho đăng xuất */ }
           auth.signOut();
           people.xoa();   // không để tên và ảnh đồng nghiệp ở lại máy sau khi đăng xuất
-
-          // Hiển thị màn hình đăng nhập
-          console.log('Showing login...'); // Debug
           showLogin({ onDone: afterSignIn });
-        }
+        },
       },
     ],
   });
@@ -181,15 +175,23 @@ function openAccount() {
 
 /* ---------- Gate ---------- */
 function afterSignIn() {
+  // Tự vào bằng Google hoặc mã mời: chờ quản trị duyệt trước đã.
+  if (isPending()) { showPending({ onApproved: afterSignIn, onSignOut: () => showLogin({ onDone: afterSignIn }) }); return; }
   paintHeader();
   registry.go('', { replace: true });
   startSync();
   paintSync();
   people.taiVe({ force: true }).then(() => registry.render());
+  perms.load();
   auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });
 }
 
 function gate() {
+  if (auth.isSignedIn() && isPending()) {
+    hideLogin();
+    showPending({ onApproved: afterSignIn, onSignOut: () => showLogin({ onDone: afterSignIn }) });
+    return false;
+  }
   if (auth.isSignedIn()) { hideLogin(); return true; }
   showLogin({ onDone: afterSignIn });
   return false;
@@ -200,6 +202,7 @@ function boot() {
   applyTheme();
   registry.setRoleCheck(role => auth.can(role));
   registry.setAppCheck(id => auth.canUseApp(id));
+  registry.setPermCheck(id => perms.can(id));
   registry.setHomeRenderer(renderHome);
   for (const app of APPS) registry.registerApp(app);
 
@@ -219,6 +222,8 @@ function boot() {
 
   on('sync:state', paintSync);
   on('branch:changed', () => { paintBranch(); registry.render(); });
+  // Quản trị đổi phân quyền: ẩn hoặc hiện màn hình, nút bấm ngay.
+  on('perms:changed', () => { registry.renderNav(); registry.render(); });
   // Admin tạo hay đổi tên chi nhánh ở máy khác: cập nhật bộ chọn.
   on('store:changed', (e) => { if (!e || e.collection === 'branches') paintBranch(); });
   on('sync:rejected', ({ items }) => {
@@ -239,6 +244,7 @@ function boot() {
 
   registry.render();
   people.taiVe().then(() => registry.render());
+  perms.load();
   startSync();
   paintSync();
   auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });

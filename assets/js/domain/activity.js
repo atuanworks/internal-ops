@@ -29,6 +29,8 @@ export const VIEC = {
   'kiem.hangmoi':    { nhan: 'Thêm hàng ngoài danh sách', icon: 'ph-package', mau: 'a' },
   'chot.thanhly':    { nhan: 'Ghi thanh lý',      icon: 'ph-archive',         mau: 'a' },
   'chot.xuat':       { nhan: 'Xuất biên bản',     icon: 'ph-file-xls',        mau: 'a' },
+  'chot.khoa':       { nhan: 'Chốt đợt kiểm',     icon: 'ph-lock-simple',     mau: 'ok' },
+  'chot.mo':         { nhan: 'Mở lại đợt kiểm',   icon: 'ph-lock-simple-open', mau: 'x' },
 };
 
 /**

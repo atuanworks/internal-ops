@@ -13,7 +13,10 @@
     "web": "npx --yes serve . -l 4173",
     "check": "for f in api/*.js assets/js/**/*.js; do node --check \"$f\"; done",
     "test": "node test/auth.test.mjs && node test/google-token.test.mjs && node test/same-name.test.mjs",
-    "test:sync": "node test/branches-sync.integration.mjs"
+    "test:sync": "node test/branches-sync.integration.mjs",
+    "test:lock": "node test/round-lock.integration.mjs",
+    "test:perms": "node test/perms.integration.mjs",
+    "test:pending": "node test/pending.integration.mjs"
   },
   "dependencies": {
     "mongodb": "^6.12.0"

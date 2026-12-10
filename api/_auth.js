@@ -91,6 +91,8 @@ export function publicUser(doc) {
     picture: doc.picture || '',
     branch: doc.branch || '',
     apps: Array.isArray(doc.apps) ? doc.apps : null,
+    // Tự vào bằng Google hoặc mã mời: chờ quản trị duyệt, chọn vai trò và chi nhánh.
+    pending: doc.pending === true,
     createdAt: doc.createdAt,
     lastLoginAt: doc.lastLoginAt,
   };

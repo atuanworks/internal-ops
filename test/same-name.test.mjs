@@ -54,13 +54,36 @@ assert.equal(found.length, 2);
 assert.equal(found.every(r => r.counted === 1), true);
 console.log('PASS  kiểm kê từng mã cùng tên và tìm kiếm với danh sách dựng sẵn');
 
-// 5. Ownership guard: only the creator can edit/delete a count entry
+// 5. Edit rights: when used alone on one device (no server login) the user is
+//    the owner and acts as manager, so any entry can be corrected, with a log.
+assert.equal(st.canManage(), true);
 assert.equal(st.canModifyEntry(ownEntry), true);
 assert.notEqual(st.editCount(ownEntry._id, { ok: 2 }), null);
-assert.equal(st.canModifyEntry({ _id: 'c_other', code: 'Z33', ok: 1, byId: 'u_other', by: 'Người khác' }), false);
 const foreign = st.counts.put({ _id: 'c_foreign', code: 'Z33', ok: 3, byId: 'u_other', by: 'Chị Loan', device: 'dev_other', at: new Date().toISOString() });
+assert.equal(st.canModifyEntry(foreign), true);
+assert.notEqual(st.editCount(foreign._id, { ok: 4 }), null);
+assert.equal(st.counts.byId(foreign._id).ok, 4);
+console.log('PASS  quản lý sửa được lần nhập của người khác');
+
+// 6. Closing the round locks everything; reopening unlocks.
+assert.equal(st.isClosed(), false);
+assert.equal(st.closeRound(), true);
+assert.equal(st.isClosed(), true);
+assert.equal(st.addCount('Z33', { ok: 1 }), null);
 assert.equal(st.canModifyEntry(foreign), false);
 assert.equal(st.editCount(foreign._id, { ok: 99 }), null);
 assert.equal(st.removeCount(foreign._id), false);
-assert.equal(st.counts.byId(foreign._id).ok, 3);
-console.log('PASS  chặn sửa hoặc xóa lần nhập của người khác');
+assert.equal(st.counts.byId(foreign._id).ok, 4);
+assert.equal(st.reopenRound('thử'), true);
+assert.equal(st.isClosed(), false);
+assert.notEqual(st.addCount('Z33', { ok: 1 }), null);
+console.log('PASS  chốt thì khóa nhập và sửa, mở lại thì nhập tiếp được');
+
+// 7. Needs-recount flag: counted and off by more than 10% of the book quantity.
+assert.equal(st.needsRecount({ counted: 0, bookQty: 10 }), false);
+assert.equal(st.needsRecount({ counted: 10, bookQty: 10 }), false);
+assert.equal(st.needsRecount({ counted: 95, bookQty: 100 }), false);
+assert.equal(st.needsRecount({ counted: 80, bookQty: 100 }), true);
+assert.equal(st.needsRecount({ counted: 2, bookQty: 1 }), true);
+assert.equal(st.needsRecount({ counted: 5, bookQty: 0, adhoc: true }), false);
+console.log('PASS  đánh dấu cần đếm lại khi lệch quá 10%');

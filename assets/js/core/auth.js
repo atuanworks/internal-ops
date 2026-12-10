@@ -155,6 +155,9 @@ export async function setActive(id, active) { return post({ action: 'setActive',
 export async function resetPassword(id, newPassword) { return post({ action: 'resetPassword', id, newPassword }); }
 export async function setBranch(id, branch) { return post({ action: 'setBranch', id, branch }); }
 export async function setApps(id, apps) { return post({ action: 'setApps', id, apps }); }
+export async function approve(id, { role, branch }) { return post({ action: 'approve', id, role, branch }); }
+export async function perms() { return post({ action: 'perms' }); }
+export async function setPerms(next) { return post({ action: 'setPerms', perms: next }); }
 export async function changeOwnPassword(oldPassword, newPassword) {
   return post({ action: 'password', oldPassword, newPassword });
 }

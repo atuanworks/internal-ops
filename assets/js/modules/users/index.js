@@ -7,6 +7,7 @@ import * as config from '../../core/config.js';
 import * as chiNhanh from '../../domain/branches.js';
 import { allApps } from '../../core/registry.js';
 import { on } from '../../core/bus.js';
+import * as perms from '../../core/perms.js';
 
 const SCREEN = {
   id: 'nguoidung',
@@ -14,6 +15,7 @@ const SCREEN = {
   short: 'Người dùng',
   icon: 'ph-users-three',
   roles: ['admin', 'manager'],
+  perm: 'nguoidung',   // quyền chỉnh ở mục Người dùng › Phân quyền
   mount,
 };
 
@@ -21,12 +23,15 @@ function mount({ view }) {
   const host = el('div', {});
   const statsHost = el('div', {});
   const branchHost = el('div', {});
+  const permsHost = el('div', {});
+  const pendingHost = el('div', {});
   let lastUsers = [];
 
   view.append(el('div', { class: 'stack' }, [
     !config.get('apiBase')
       ? banner('Đang chạy chế độ một mình trên máy này, nên chưa có tài khoản nào. Cấu hình máy chủ trong Cài đặt để dùng chung và phân quyền.', { kind: 'info' })
       : null,
+    pendingHost,
     statsHost,
     auth.can('admin') ? branchHost : null,
     el('section', { class: 'panel' }, [
@@ -39,14 +44,86 @@ function mount({ view }) {
       ]),
       el('div', { class: 'panel-body flush' }, [host]),
     ]),
-    panel({
-      title: 'Phân quyền theo vai trò',
-      body: el('div', { class: 'grid-3' }, auth.ROLES.map(role => el('div', { class: 'kpi-mini' }, [
-        el('div', { class: 'cell-title', text: auth.ROLE_LABEL[role] }),
-        el('div', { class: 'small muted', style: 'margin-top:4px', text: auth.ROLE_HELP[role] }),
-      ]))),
-    }),
+    permsHost,
   ]));
+
+  /* ---------- Phân quyền: mỗi việc thì vai trò nào được làm ---------- */
+  function paintPerms() {
+    clear(permsHost);
+    const laAdmin = auth.can('admin');
+    const cur = perms.current();
+    const MUC = [
+      { value: 'staff',   label: 'Nhân viên trở lên' },
+      { value: 'manager', label: 'Quản lý trở lên' },
+      { value: 'admin',   label: 'Chỉ quản trị' },
+    ];
+    const ai = (lv) => ({ staff: ['staff', 'manager', 'admin'], manager: ['manager', 'admin'], admin: ['admin'] }[lv] || []);
+
+    const nhom = [...new Set(perms.PERMS.map(p => p.nhom))];
+    const rows = [];
+    for (const g of nhom) {
+      rows.push(el('tr', { class: 'perm-group' }, [el('td', { colspan: '5', text: g })]));
+      for (const p of perms.PERMS.filter(x => x.nhom === g)) {
+        const lv = cur[p.id];
+        const ctl = laAdmin
+          ? el('select', {
+              class: 'input perm-select', 'aria-label': `Ai được: ${p.label}`,
+              onchange: async (e) => {
+                const next = { ...perms.current(), [p.id]: e.target.value };
+                e.target.disabled = true;
+                try {
+                  await perms.save(next);
+                  toast(`${p.label}: ${MUC.find(m => m.value === e.target.value)?.label}`, { kind: 'ok', ms: 1800 });
+                } catch (err) {
+                  toast(err.message || 'Không lưu được phân quyền', { kind: 'bad' });
+                }
+                paintPerms();
+              },
+            }, MUC.map(m => {
+              const o = el('option', { value: m.value, text: m.label });
+              if (m.value === lv) o.selected = true;
+              return o;
+            }))
+          : el('span', { class: 'small', text: MUC.find(m => m.value === lv)?.label || lv });
+        rows.push(el('tr', {}, [
+          el('td', {}, [
+            el('div', { class: 'cell-title', text: p.label }),
+            el('div', { class: 'cell-sub', text: p.help + (lv !== p.def ? ` · Mặc định: ${MUC.find(m => m.value === p.def)?.label}` : '') }),
+          ]),
+          ...['staff', 'manager', 'admin'].map(role => el('td', { class: 'perm-dot' }, [
+            ai(lv).includes(role)
+              ? el('i', { class: 'ph-bold ph-check', 'aria-label': 'được' })
+              : el('i', { class: 'ph ph-minus', 'aria-label': 'không' }),
+          ])),
+          el('td', { class: 'perm-ctl' }, [ctl]),
+        ]));
+      }
+    }
+
+    permsHost.append(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [
+        el('h2', { text: 'Phân quyền' }),
+        el('span', { class: 'small muted', text: laAdmin ? 'Đổi là áp dụng ngay cho mọi máy, máy chủ cũng chặn theo.' : 'Chỉ quản trị đổi được.' }),
+      ]),
+      el('div', { class: 'panel-body flush' }, [
+        el('div', { class: 'table-scroll' }, [
+          el('table', { class: 'grid perm-table' }, [
+            el('thead', {}, [el('tr', {}, [
+              el('th', { text: 'Việc' }),
+              el('th', { class: 'perm-dot', text: 'Nhân viên' }),
+              el('th', { class: 'perm-dot', text: 'Quản lý' }),
+              el('th', { class: 'perm-dot', text: 'Quản trị' }),
+              el('th', { class: 'perm-ctl', text: 'Ai được làm' }),
+            ])]),
+            el('tbody', {}, rows),
+          ]),
+        ]),
+        el('p', { class: 'small muted perm-foot', text: 'Việc riêng của quản trị, không đổi được: tạo và khóa tài khoản, đổi vai trò, tạo chi nhánh, xếp chi nhánh, phân quyền. Muốn tắt hẳn một chức năng với từng người thì dùng cột "Được dùng" ở bảng tài khoản phía trên.' }),
+      ]),
+    ]));
+  }
+  paintPerms();
+  perms.load().then(paintPerms);
 
   let paintSeq = 0;
   async function paint() {
@@ -65,6 +142,7 @@ function mount({ view }) {
       if (seq !== paintSeq) return;
       lastUsers = users;
       clear(statsHost);
+      paintPending(users);
       paintBranches();
       clear(host);
       if (!users.length) { host.append(empty({ icon: 'ph-users', title: 'Chưa có tài khoản nào' })); return; }
@@ -80,6 +158,71 @@ function mount({ view }) {
       clear(host);
       host.append(banner(err.message || 'Không tải được danh sách', { kind: 'bad' }));
     }
+  }
+
+  /* ---------- Chờ duyệt: người tự vào bằng Google hoặc mã mời ---------- */
+  function paintPending(users) {
+    clear(pendingHost);
+    const cho = users.filter(u => u.pending && u.active);
+    if (!cho.length) return;
+    const laAdmin = auth.can('admin');
+    const dsChiNhanh = chiNhanh.list();
+
+    const rows = cho.map(u => {
+      const roleSel = el('select', { class: 'select', 'aria-label': `Vai trò của ${u.name}`, disabled: !laAdmin },
+        auth.ROLES.map(r => el('option', { value: r, selected: r === 'staff', text: auth.ROLE_LABEL[r] })));
+      const branchSel = el('select', { class: 'select', 'aria-label': `Chi nhánh của ${u.name}`, disabled: !laAdmin }, [
+        el('option', { value: '', text: dsChiNhanh.length ? '— Chọn chi nhánh —' : 'Chưa có chi nhánh' }),
+        ...dsChiNhanh.map(b => el('option', { value: b.code, text: b.name })),
+      ]);
+      // Quản trị xem được mọi chi nhánh, không cần chọn.
+      const syncBranch = () => { branchSel.disabled = !laAdmin || roleSel.value === 'admin'; };
+      roleSel.addEventListener('change', syncBranch);
+      syncBranch();
+
+      const okBtn = el('button', { class: 'btn btn-primary btn-sm', type: 'button', disabled: !laAdmin, onclick: async () => {
+        if (roleSel.value !== 'admin' && dsChiNhanh.length && !branchSel.value) {
+          toast('Chọn chi nhánh trước: nhân viên chỉ xem được chi nhánh của mình', { kind: 'bad' });
+          branchSel.focus();
+          return;
+        }
+        okBtn.disabled = true;
+        try {
+          await auth.approve(u.id, { role: roleSel.value, branch: roleSel.value === 'admin' ? '' : branchSel.value });
+          toast(`Đã duyệt ${u.name}`, { kind: 'ok' });
+          paint();
+        } catch (err) {
+          okBtn.disabled = false;
+          toast(err.message || 'Không duyệt được', { kind: 'bad' });
+        }
+      } }, [el('i', { class: 'ph ph-check' }), 'Duyệt']);
+
+      const noBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', disabled: !laAdmin, title: 'Khóa tài khoản này, người đó không vào được nữa', onclick: async () => {
+        const ok = await confirm({ title: 'Từ chối', message: `Khóa tài khoản ${u.name}?`, detail: 'Người này sẽ không đăng nhập được. Mở khóa lại được ở bảng tài khoản.', confirmLabel: 'Khóa', danger: true });
+        if (!ok) return;
+        try { await auth.setActive(u.id, false); toast(`Đã khóa ${u.name}`); paint(); }
+        catch (err) { toast(err.message || 'Không khóa được', { kind: 'bad' }); }
+      } }, [el('i', { class: 'ph ph-x' }), 'Từ chối']);
+
+      return el('div', { class: 'pending-row' }, [
+        el('div', { class: 'who' }, [
+          avatar(u, { size: 34 }),
+          el('div', {}, [
+            el('b', { text: u.name }),
+            el('div', { class: 'small muted', text: `${u.email || u.username} · ${u.provider === 'google' ? 'Google' : 'Mã mời'} · ${fmtDateTime(u.createdAt)}` }),
+          ]),
+        ]),
+        roleSel, branchSel, okBtn, noBtn,
+      ]);
+    });
+
+    pendingHost.append(el('section', { class: 'panel pending-panel' }, [
+      el('div', { class: 'panel-head' }, [
+        el('h2', {}, [el('i', { class: 'ph ph-hourglass-medium', style: 'margin-right:6px;color:var(--a-600)' }), `Chờ duyệt (${cho.length})`]),
+        el('span', { class: 'small muted', text: laAdmin ? 'Chọn vai trò và chi nhánh rồi bấm Duyệt. Nhân viên chỉ xem được chi nhánh của mình.' : 'Chỉ quản trị duyệt được.' }),
+      ]),
+      el('div', { class: 'pending-list' }, rows),
+    ]));
   }
 
   function makeRoleSelect(u) {
@@ -280,8 +423,8 @@ function mount({ view }) {
           el('td', {}, [makeBranchSelect(u)]),
           el('td', {}, [appsButton(u)]),
           el('td', {}, [el('span', {
-            class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
-            text: u.active ? 'Đang dùng' : 'Đã khóa',
+            class: `chip ${!u.active ? 'chip-low' : u.pending ? 'chip-none' : 'chip-ok'}`,
+            text: !u.active ? 'Đã khóa' : u.pending ? 'Chờ duyệt' : 'Đang dùng',
           })]),
           el('td', { class: 'small muted', text: u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'Chưa vào lần nào' }),
           el('td', { class: 'nowrap' }, auth.can('admin') ? [
@@ -306,8 +449,8 @@ function mount({ view }) {
           ]),
         ]),
         el('span', {
-          class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
-          text: u.active ? 'Đang dùng' : 'Đã khóa',
+          class: `chip ${!u.active ? 'chip-low' : u.pending ? 'chip-none' : 'chip-ok'}`,
+          text: !u.active ? 'Đã khóa' : u.pending ? 'Chờ duyệt' : 'Đang dùng',
         }),
       ]),
       el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [makeBranchSelect(u), appsButton(u)]),
@@ -326,7 +469,8 @@ function mount({ view }) {
   paint();
   // Chi nhánh đổi ở máy khác: vẽ lại cả bảng, vì ô chọn của từng người cũng đổi.
   const off = on('store:changed', (e) => { if (e?.collection === 'branches' && e.ids?.length) paint(); });
-  return () => off();
+  const offPerms = on('perms:changed', () => paintPerms());
+  return () => { off(); offPerms(); };
 }
 
 function metricTile(label, value, tone = '') {

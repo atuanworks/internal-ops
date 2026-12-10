@@ -98,6 +98,8 @@ export async function auth(req) {
   if (header.startsWith('Bearer ')) {
     const { requireUser } = await import('./_auth.js');
     const { user, workspace } = await requireUser(req);
+    // Chưa được duyệt thì chưa được đọc hay ghi dữ liệu nào của nhóm.
+    if (user.pending) throw new HttpError(403, 'Tài khoản đang chờ quản trị duyệt');
     return { workspace, user };
   }
 
@@ -193,19 +195,17 @@ export function recordProblem(user, name, doc) {
     if (!scope) return 'chưa được xếp chi nhánh';
     if (doc.branch && doc.branch !== scope) return 'khác chi nhánh';
   }
-  // Nhân viên không sửa danh mục, nhưng được thêm hàng ngoài danh sách khi
-  // đang đi kiểm, nếu không thì món đó chỉ nằm trên máy họ.
-  if (name === 'items' && (RANK[user.role] ?? 0) < RANK.manager && doc.adhoc !== true) {
-    return 'nhân viên chỉ được thêm hàng ngoài danh sách';
-  }
+  // Việc nào vai trò nào được làm thì xét theo phân quyền của nhóm, ở api/sync.js.
   return '';
 }
+
+export const PERM_TABLES = new Set(['items', 'lists', 'adjust', 'counts']);
 
 /** Bảng này tài khoản có được ghi không (ở mức cả bảng). */
 export function canPush(user, name) {
   if (!canUseApp(user, appOfCollection(name))) return false;
-  // Bảng danh mục: nhân viên vẫn được đẩy lên, từng bản ghi sẽ được lọc ở recordProblem.
-  if (name === 'items' && user) return true;
+  // Các bảng kiểm kê: xét từng bản ghi theo phân quyền của nhóm (api/sync.js).
+  if (user && PERM_TABLES.has(name)) return true;
   return canWrite(user, name);
 }
 

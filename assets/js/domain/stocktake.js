@@ -9,6 +9,7 @@ import { emit } from '../core/bus.js';
 import { ghi } from './activity.js';
 
 import * as chiNhanh from './branches.js';
+import * as perms from '../core/perms.js';
 
 // Mọi bảng kiểm kê đều theo chi nhánh: màn hình nào đọc qua đây cũng chỉ thấy
 // chi nhánh đang chọn, và ghi gì cũng tự gắn chi nhánh đó.
@@ -44,6 +45,76 @@ export function listAgeDays() {
   return (Date.now() - Date.parse(cur.uploadedAt)) / 86400000;
 }
 
+/* ---------- Chốt đợt kiểm ---------- */
+
+/** Đợt kiểm của chi nhánh đang chọn đã chốt chưa. Chốt rồi thì chỉ còn xem. */
+export function isClosed() {
+  return Boolean(currentList()?.closedAt);
+}
+
+/** Thông tin lần chốt: { at, by } hoặc null. */
+export function closedInfo() {
+  const cur = currentList();
+  return cur?.closedAt ? { at: cur.closedAt, by: cur.closedBy || 'không rõ' } : null;
+}
+
+/** Ai được làm gì: theo phân quyền của nhóm (quản trị chỉnh ở mục Người dùng). */
+export const canCount   = () => perms.can('kiem');
+export const canAddItem = () => perms.can('hangmoi') || perms.can('danhmuc');
+export const canClose   = () => perms.can('chot');
+export const canEditAny = () => perms.can('sualannhap');
+export const canDispose = () => perms.can('thanhly');
+// Tên cũ, giữ cho chỗ nào còn gọi.
+export const canManage  = canClose;
+
+export function closeRound() {
+  if (!canClose() || isClosed()) return false;
+  const branch = chiNhanh.current();
+  const cur = currentList() || { _id: `list_${branch || 'chung'}`, uploadedAt: new Date().toISOString(), count: items.size };
+  lists.put({
+    ...cur,
+    closedAt: new Date().toISOString(),
+    closedBy: config.whoami(),
+    closedById: config.whoamiId(),
+  });
+  const s = summary();
+  ghi('chot.khoa', {
+    so: s.filter(r => r.counted > 0).length,
+    detail: `chốt đợt kiểm ${chiNhanh.nameOf(branch)}: ${s.filter(r => r.counted > 0).length}/${s.length} mã đã kiểm`,
+  });
+  emit('stocktake:closed', { closed: true });
+  return true;
+}
+
+export function reopenRound(reason = '') {
+  if (!canClose() || !isClosed()) return false;
+  const cur = currentList();
+  lists.put({
+    ...cur,
+    closedAt: null, closedBy: null, closedById: null,
+    reopenedAt: new Date().toISOString(),
+    reopenedBy: config.whoami(),
+  });
+  ghi('chot.mo', {
+    truoc: `chốt bởi ${cur.closedBy || 'không rõ'} lúc ${fmtTime(cur.closedAt)}`,
+    detail: String(reason || '').trim() || 'mở lại đợt kiểm',
+  });
+  emit('stocktake:closed', { closed: false });
+  return true;
+}
+
+/* ---------- Cần đếm lại ---------- */
+
+// Lệch quá chừng này phần trăm so với sổ sách thì nên có người đếm lại.
+export const RECOUNT_THRESHOLD = 0.1;
+
+/** Món đã kiểm mà lệch nhiều so với sổ sách (thiếu hoặc thừa quá 10%). */
+export function needsRecount(row) {
+  if (!row || row.counted === 0 || row.adhoc || !(row.bookQty > 0)) return false;
+  const diff = Math.abs(row.counted - row.bookQty);
+  return diff >= 1 && diff / row.bookQty > RECOUNT_THRESHOLD;
+}
+
 // Sau chừng này ngày thì nhắc nạp danh sách mới. Không tự xóa gì cả:
 // không có bản mới thì cứ dùng bản đang có.
 export const LIST_REMIND_DAYS = 3;
@@ -76,6 +147,8 @@ export function upsertItem({ code, name, bookQty = 0, location = '', unit = '', 
 
 /** Add an item that is not in the book list, counted on the spot. */
 export function addAdhocItem(name, { code } = {}) {
+  if (isClosed()) { emit('stocktake:locked', {}); return null; }
+  if (!canAddItem()) { emit('stocktake:denied', { viec: 'thêm hàng ngoài danh sách' }); return null; }
   const wanted = (code || codeFromName(name)).toUpperCase();
   const existing = itemByCode(wanted);
   if (existing) return existing;
@@ -140,6 +213,8 @@ export function recount(code, newTotal, { note = '' } = {}) {
 }
 
 export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDemLai = null } = {}) {
+  if (isClosed()) { emit('stocktake:locked', { code }); return null; }
+  if (!canCount()) { emit('stocktake:denied', { code, viec: 'nhập số kiểm' }); return null; }
   const okQty = n(ok, 0);
   const dmgQty = n(damaged, 0);
   if (okQty === 0 && dmgQty === 0 && !String(note).trim()) return null;
@@ -173,8 +248,20 @@ export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDem
   return rec;
 }
 
-/** Chỉ người đã nhập lần kiểm đó mới được sửa hoặc xóa. */
+/**
+ * Ai sửa hoặc xóa được một lần nhập:
+ *  - đợt kiểm đã chốt: không ai (mở lại đợt kiểm trước);
+ *  - ai có quyền "Sửa, xóa lần nhập của người khác" (mặc định quản lý trở lên):
+ *    sửa được mọi lần nhập, có ghi nhật ký;
+ *  - người khác: không sửa lần cũ, chỉ nhập thêm, trừ bớt hoặc Đếm lại.
+ */
 export function canModifyEntry(entry) {
+  if (!entry || isClosed()) return false;
+  return canEditAny();
+}
+
+/** Luật cũ: chỉ người đã nhập lần kiểm đó mới được sửa hoặc xóa. */
+export function isOwnEntry(entry) {
   if (!entry) return false;
   const myId = config.whoamiId();
   if (entry.byId) {
@@ -202,7 +289,7 @@ export function editCount(id, patch) {
     code: cur.code,
     truoc: `đủ ${cur.ok || 0}, hư ${cur.damaged || 0}`,
     sau: `đủ ${next.ok || 0}, hư ${next.damaged || 0}`,
-    detail: 'sửa lần nhập lúc ' + fmtTime(cur.at),
+    detail: `sửa lần nhập của ${cur.by || 'không rõ'} lúc ${fmtTime(cur.at)}`,
   });
   return counts.put(next);
 }
@@ -214,7 +301,7 @@ export function removeCount(id) {
   ghi('kiem.xoa', {
     code: cur.code,
     truoc: `đủ ${cur.ok || 0}, hư ${cur.damaged || 0}`,
-    detail: 'xóa lần nhập lúc ' + fmtTime(cur.at),
+    detail: `xóa lần nhập của ${cur.by || 'không rõ'} lúc ${fmtTime(cur.at)}`,
   });
   emit('stocktake:counted', { code: cur.code, entry: null });
   return true;
@@ -390,6 +477,8 @@ export function searchItems(query, { limit = 40, rows } = {}) {
 }
 
 export function setDisposal(code, qty) {
+  if (isClosed()) { emit('stocktake:locked', { code }); return null; }
+  if (!canDispose()) { emit('stocktake:denied', { code, viec: 'ghi thanh lý' }); return null; }
   const existing = adjust.find(a => a.code === code);
   const value = n(qty, 0);
   const truoc = existing ? n(existing.disposal, 0) : 0;

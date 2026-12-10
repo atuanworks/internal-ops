@@ -8,11 +8,12 @@
 //   setActive (Bearer, admin) { id, active }
 //   password  (Bearer) { oldPassword, newPassword }
 
-import { handler, body, HttpError } from './_lib.js';
+import { handler, body, HttpError, getDb } from './_lib.js';
 import {
   ROLES, usersColl, publicUser, hashPassword, verifyPassword, signToken,
   requireUser, requireRole, verifyGoogleIdToken, googleDomainAllowed,
 } from './_auth.js';
+import { getPerms, setPerms, allowed } from './_perms.js';
 
 const WS_RE = /^[a-z0-9][a-z0-9_-]{1,30}$/;
 const USER_RE = /^[a-z0-9][a-z0-9._-]{2,30}$/;
@@ -102,6 +103,7 @@ export default handler(async (req, res) => {
       email: String(payload.email || '').trim().toLowerCase() || undefined,
       password: hashPassword(payload.password),
       role: (isOwnerEmail(payload.email) || count === 0) ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
+      pending: !(isOwnerEmail(payload.email) || count === 0),
       provider: 'password',
       active: true,
       createdAt: now,
@@ -150,7 +152,7 @@ export default handler(async (req, res) => {
         picture: profile.picture || doc.picture || '',
         updatedAt: now,
       };
-      if (isOwnerEmail(profile.email) && doc.role !== 'admin') patch.role = 'admin';
+      if (isOwnerEmail(profile.email)) { if (doc.role !== 'admin') patch.role = 'admin'; patch.pending = false; }
       await coll.updateOne({ _id: doc._id }, { $set: patch });
       doc = { ...doc, ...patch };
       res.status(200).json(await issue(coll, doc));
@@ -177,6 +179,8 @@ export default handler(async (req, res) => {
       name: profile.name || profile.email,
       picture: profile.picture || '',
       role: (owner || count === 0) ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
+      // Người tự vào bằng Google chờ quản trị duyệt và xếp chi nhánh.
+      pending: !(owner || count === 0),
       provider: 'google',
       active: true,
       createdAt: now,
@@ -210,6 +214,18 @@ export default handler(async (req, res) => {
     return;
   }
 
+  // Phân quyền của nhóm: ai đăng nhập cũng đọc được (app cần biết để ẩn nút),
+  // chỉ quản trị sửa được.
+  if (action === 'perms') {
+    res.status(200).json({ perms: await getPerms(workspace) });
+    return;
+  }
+  if (action === 'setPerms') {
+    requireRole(user, 'admin');
+    res.status(200).json({ perms: await setPerms(workspace, payload.perms, user) });
+    return;
+  }
+
   if (action === 'password') {
     if (doc.provider === 'password' && !verifyPassword(payload.oldPassword, doc.password)) {
       throw new HttpError(401, 'Mật khẩu cũ không đúng');
@@ -222,14 +238,14 @@ export default handler(async (req, res) => {
   }
 
   if (action === 'users') {
-    requireRole(user, 'manager');
+    if (!allowed(await getPerms(workspace), user, 'nguoidung')) throw new HttpError(403, 'Tài khoản này không được xem danh sách người dùng');
     const docs = await coll.find({ _ws: workspace }).limit(500).toArray();
     res.status(200).json({ users: docs.map(publicUser) });
     return;
   }
 
   if (action === 'setRole' || action === 'setActive' || action === 'createUser' || action === 'resetPassword'
-      || action === 'setBranch' || action === 'setApps') {
+      || action === 'setBranch' || action === 'setApps' || action === 'approve') {
     requireRole(user, 'admin');
 
     if (action === 'createUser') {
@@ -258,6 +274,21 @@ export default handler(async (req, res) => {
 
     // Xếp chi nhánh: nhân viên chỉ thấy và chỉ ghi được dữ liệu chi nhánh đó.
     // Đổi chi nhánh có hiệu lực ngay ở lần đồng bộ kế tiếp, không cần đăng nhập lại.
+    // Duyệt người tự vào: chọn vai trò và chi nhánh cùng lúc.
+    if (action === 'approve') {
+      const role = ROLES.includes(payload.role) ? payload.role : 'staff';
+      const branch = cleanBranch(payload.branch);
+      if (role !== 'admin' && !branch) {
+        const db = await getDb();
+        const coBranch = await db.collection('branches').countDocuments({ _ws: workspace, deleted: { $ne: true } });
+        if (coBranch > 0) throw new HttpError(400, 'Chọn chi nhánh cho người này trước khi duyệt');
+      }
+      const patch = { pending: false, role, branch, approvedBy: user.name || user.username || '', approvedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      await coll.updateOne({ _id: targetId }, { $set: patch });
+      res.status(200).json({ user: publicUser({ ...target, ...patch }) });
+      return;
+    }
+
     if (action === 'setBranch') {
       const branch = cleanBranch(payload.branch);
       await coll.updateOne({ _id: targetId }, { $set: { branch, updatedAt: new Date().toISOString() } });

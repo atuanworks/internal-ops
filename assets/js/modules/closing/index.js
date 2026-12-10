@@ -4,7 +4,7 @@ import { on } from '../../core/bus.js';
 import * as config from '../../core/config.js';
 import * as excel from '../../core/excel.js';
 import { go } from '../../core/registry.js';
-import { empty, pills, toast } from '../../core/ui.js';
+import { confirm, empty, pills, prompt, toast } from '../../core/ui.js';
 import { clear, debounce, el, fmt, fmtDate, fmtDateTime, fmtSigned, matchesAll, STATUS } from '../../core/util.js';
 import * as nk from '../../domain/activity.js';
 import { ghi } from '../../domain/activity.js';
@@ -23,6 +23,7 @@ const FILTERS = [
 const MODULE = {
   id: 'chot',
   roles: ['admin', 'manager'],   // nhân viên không sửa danh mục, không chốt sổ
+  perm: 'bienban',   // quyền chỉnh ở mục Người dùng › Phân quyền
   title: 'Biên bản chốt',
   short: 'Chốt',
   icon: 'ph-seal-check',
@@ -104,10 +105,56 @@ function mount({ view }) {
     return list;
   }
 
+  async function chot() {
+    const t = st.totals();
+    const ok = await confirm({
+      title: 'Chốt đợt kiểm',
+      message: t.none ? `Còn ${fmt(t.none)} mã chưa kiểm. Vẫn chốt?` : 'Chốt đợt kiểm này?',
+      detail: 'Chốt xong mọi người chỉ xem được, không nhập, sửa hay xóa số nữa. Quản lý có thể mở lại, việc mở lại được ghi vào Nhật ký.',
+      confirmLabel: 'Chốt đợt kiểm',
+    });
+    if (!ok) return;
+    if (st.closeRound()) toast('Đã chốt đợt kiểm. Số liệu đã khóa.', { kind: 'ok' });
+    paintHead(); paintTable();
+  }
+
+  async function moLai() {
+    const ly = await prompt({ title: 'Mở lại đợt kiểm', label: 'Lý do mở lại (ghi vào nhật ký)', placeholder: 'Ví dụ: đếm sót kho B', confirmLabel: 'Mở lại' });
+    if (ly === null) return;
+    if (st.reopenRound(ly)) toast('Đã mở lại đợt kiểm.', { kind: 'ok' });
+    paintHead(); paintTable();
+  }
+
+  /** Dải trạng thái đợt kiểm: đang mở (nút Chốt) hoặc đã chốt (nút Mở lại). */
+  function roundBar() {
+    const info = st.closedInfo();
+    const quanLy = st.canClose();
+    if (info) {
+      return el('div', { class: 'round-lock no-print' }, [
+        el('i', { class: 'ph-bold ph-lock-simple' }),
+        el('div', { class: 'round-lock-text' }, [
+          el('b', { text: 'Đã chốt' }),
+          el('span', { text: ` lúc ${fmtDateTime(info.at)} bởi ${info.by}. Số liệu đã khóa.` }),
+        ]),
+        quanLy ? el('button', { class: 'btn btn-sm', type: 'button', onclick: moLai }, [el('i', { class: 'ph ph-lock-simple-open' }), 'Mở lại']) : null,
+      ]);
+    }
+    if (!quanLy) return null;
+    return el('div', { class: 'round-open no-print' }, [
+      el('i', { class: 'ph ph-lock-simple-open' }),
+      el('div', { class: 'round-lock-text' }, [
+        el('b', { text: 'Đợt kiểm đang mở' }),
+        el('span', { text: '. Đối chiếu xong thì chốt để khóa số liệu.' }),
+      ]),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: chot }, [el('i', { class: 'ph ph-lock-simple' }), 'Chốt đợt kiểm']),
+    ]);
+  }
+
   function paintHead() {
     clear(headHost);
     const t = st.totals();
     headHost.append(
+      roundBar(),
       el('section', { class: 'formula-strip' }, [
         fBox('Sổ sách', fmt(t.book), 'Tổng danh mục'),
         el('div', { class: 'formula-op', text: '−' }),
@@ -164,7 +211,23 @@ function mount({ view }) {
     }
 
     const makeDisposalInput = (r) => {
-      // Khóa chỉnh sửa thanh lý để đảm bảo tính nhất quán dữ liệu
+      // Ai có quyền "Ghi số thanh lý" thì nhập được, khi đợt kiểm chưa chốt.
+      // Còn lại chỉ xem, để số chốt không bị đổi ngầm.
+      if (st.canDispose() && !st.isClosed()) {
+        const inp = el('input', {
+          class: 'input input-num num', type: 'number', inputmode: 'numeric', min: '0', step: '1',
+          value: r.disposal ? String(r.disposal) : '', placeholder: '0',
+          style: 'width:76px;min-height:32px;text-align:right',
+          'aria-label': `Số thanh lý của ${r.name}`,
+        });
+        inp.addEventListener('change', () => {
+          const v = Math.max(0, Math.round(Number(inp.value) || 0));
+          st.setDisposal(r.code, v);
+          toast(`Thanh lý ${r.code}: ${fmt(v)}`, { kind: 'ok', ms: 1500 });
+          paintHead(); paintTable();
+        });
+        return inp;
+      }
       return el('span', {
         class: 'num',
         style: 'min-height:34px;display:inline-flex;align-items:center',

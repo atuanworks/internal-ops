@@ -187,6 +187,7 @@ const MODULE = {
   short: 'Nhật ký',
   icon: 'ph-clock-counter-clockwise',
   roles: ['admin', 'manager'],
+  perm: 'nhatky',   // quyền chỉnh ở mục Người dùng › Phân quyền
   badge: () => null,
   mount,
 };

@@ -10,7 +10,6 @@ import { clear, debounce, el, fmt, fmtDateTime, fmtTime, n, STATUS } from '../..
 import * as st from '../../domain/stocktake.js';
 import * as chiNhanh from '../../domain/branches.js';
 
-const HISTORY_PREVIEW = 2;
 
 const MODULE = {
   id: 'kiemke',
@@ -32,12 +31,15 @@ function mount({ view, params }) {
   let listHost, recentHost, statsHost, filterHost;
   const skipPromptKeys = new Set();
   const expandedHistoryCodes = new Set();
+  let frozenOrder = null;   // giữ nguyên thứ tự dòng khi vừa nhập, không cho nhảy lung tung
+  let detailCode = null;    // mã đang mở ở khung chi tiết
+  const LIST_LIMIT = 200;
 
   const searchInput = el('input', {
     class: 'input',
     type: 'search',
     value: query,
-    placeholder: 'Gõ mã, tên hàng hoặc vị trí (không cần dấu)...',
+    placeholder: window.matchMedia('(max-width: 560px)').matches ? 'Tìm mã, tên, vị trí...' : 'Gõ mã, tên hàng hoặc vị trí (không cần dấu)...',
     autocomplete: 'off',
     autocapitalize: 'off',
     spellcheck: 'false',
@@ -53,21 +55,22 @@ function mount({ view, params }) {
       query = '';
       clearBtn.hidden = true;
       searchInput.focus();
-      paintList();
+      paintList({ reorder: true });
     },
   }, [el('i', { class: 'ph ph-x' })]);
 
   const onType = debounce(() => {
     query = searchInput.value.trim();
     clearBtn.hidden = !query;
-    paintList();
+    paintList({ reorder: true });
   }, 140);
   searchInput.addEventListener('input', onType);
 
   const addBtn = el('button', {
     class: 'btn btn-soft btn-add-adhoc', type: 'button',
     onclick: () => addAdhoc(query),
-  }, [el('i', { class: 'ph ph-plus-circle' }), 'Thêm hàng mới']);
+    title: 'Thêm hàng ngoài danh sách', 'aria-label': 'Thêm hàng mới',
+  }, [el('i', { class: 'ph ph-plus-circle' }), el('span', { class: 'btn-label', text: 'Thêm hàng mới' })]);
 
   const jumpRecentBtn = el('button', {
     class: 'btn btn-ghost btn-sm inv-recent-toggle', type: 'button',
@@ -75,8 +78,24 @@ function mount({ view, params }) {
   }, [el('i', { class: 'ph ph-clock-counter-clockwise' }), 'Vừa nhập']);
 
   statsHost = el('div', {});
+  const roundHost = el('div', {});
   filterHost = el('div', {});
-  listHost = el('div', { class: 'cards' });
+  listHost = el('div', { class: 'inv-table', role: 'list' });
+
+  // Khung chi tiết: bên phải trên máy tính, trượt từ dưới lên trên điện thoại.
+  const drawerBody = el('div', { class: 'inv-drawer-body' });
+  const drawerBackdrop = el('div', { class: 'inv-drawer-backdrop', hidden: true, onclick: () => closeDetail() });
+  const drawer = el('aside', { class: 'inv-drawer', hidden: true, 'aria-label': 'Chi tiết mã hàng' }, [
+    el('div', { class: 'inv-drawer-head' }, [
+      el('span', { class: 'inv-drawer-grip', 'aria-hidden': 'true' }),
+      el('b', { text: 'Chi tiết' }),
+      el('button', { class: 'btn btn-icon btn-ghost', type: 'button', 'aria-label': 'Đóng', onclick: () => closeDetail() }, [el('i', { class: 'ph ph-x' })]),
+    ]),
+    drawerBody,
+  ]);
+  let searchPanel = null;
+  const onEsc = (e) => { if (e.key === 'Escape' && detailCode && !document.querySelector('dialog[open]')) closeDetail(); };
+  document.addEventListener('keydown', onEsc);
   recentHost = el('aside', { class: 'inv-aside' });
 
   view.append(
@@ -85,10 +104,11 @@ function mount({ view, params }) {
       listBanner(),
       whoBanner(),
       expiryBanner(),
+      roundHost,
       statsHost,
       el('div', { class: 'inv-layout' }, [
         el('div', { class: 'inv-main' }, [
-          el('section', { class: 'search-panel' }, [
+          searchPanel = el('section', { class: 'search-panel' }, [
             el('div', { class: 'search-row' }, [
               el('div', { class: 'search-wrap' }, [
                 el('i', { class: 'ph ph-magnifying-glass' }),
@@ -105,6 +125,8 @@ function mount({ view, params }) {
         recentHost,
       ]),
     ]),
+    drawerBackdrop,
+    drawer,
   );
 
   function paintStats() {
@@ -123,12 +145,12 @@ function mount({ view, params }) {
           ]),
           el('div', { class: 'inv-stat-sub', text: t.items ? `Còn ${fmt(t.none)} mã chưa đếm` : 'Chưa nạp danh mục' }),
         ]),
-        el('div', {}, [
+        el('div', { class: 'inv-strip-more' }, [
           el('div', { class: 'inv-stat-label', text: 'Số đếm được' }),
           el('div', { class: 'inv-stat-val', text: fmt(t.counted) }),
           el('div', { class: 'inv-stat-sub', text: `Sổ sách ${fmt(t.book)}` }),
         ]),
-        el('div', {}, [
+        el('div', { class: 'inv-strip-more' }, [
           el('div', { class: 'inv-stat-label', text: 'Chênh lệch' }),
           el('div', {
             class: 'inv-stat-val',
@@ -137,7 +159,7 @@ function mount({ view, params }) {
           }),
           el('div', { class: 'inv-stat-sub', text: t.diff === 0 ? 'Khớp sổ sách' : t.diff > 0 ? 'Nhiều hơn sổ sách' : 'Ít hơn sổ sách' }),
         ]),
-        el('div', {}, [
+        el('div', { class: 'inv-strip-more' }, [
           el('div', { class: 'inv-stat-label', text: 'Hư hủy' }),
           el('div', { class: 'inv-stat-val', style: t.damaged ? 'color:var(--dmg-fg)' : '', text: fmt(t.damaged) }),
           el('div', { class: 'inv-stat-sub', text: t.withNote ? `${fmt(t.withNote)} mã có ghi chú` : 'Chưa ghi nhận' }),
@@ -152,6 +174,7 @@ function mount({ view, params }) {
       case 'low': return rows.filter(r => r.status === 'low');
       case 'ok': return rows.filter(r => r.status === 'ok');
       case 'over': return rows.filter(r => r.status === 'over' || r.status === 'adhoc');
+      case 'recount': return rows.filter(st.needsRecount);
       case 'dupes': return rows.filter(r => {
         const k = st.nameKey(r.name);
         return k && sameNames.has(k);
@@ -167,31 +190,45 @@ function mount({ view, params }) {
       return k && sameNames.has(k);
     }).length;
 
+    const recountCount = allRows.filter(st.needsRecount).length;
     const opts = [
       { value: 'all', label: 'Tất cả', count: allRows.length },
       { value: 'none', label: 'Chưa kiểm', count: allRows.filter(r => r.status === 'none').length },
       { value: 'low', label: 'Đang thiếu', count: allRows.filter(r => r.status === 'low').length },
       { value: 'ok', label: 'Đã đủ', count: allRows.filter(r => r.status === 'ok').length },
       { value: 'over', label: 'Thừa / Mới', count: allRows.filter(r => r.status === 'over' || r.status === 'adhoc').length },
+      ...(recountCount ? [{ value: 'recount', label: 'Cần đếm lại', count: recountCount }] : []),
       ...(dupeCount ? [{ value: 'dupes', label: 'Cùng tên khác mã', count: dupeCount }] : []),
     ];
 
     if (statusFilter === 'dupes' && !dupeCount) statusFilter = 'all';
+    if (statusFilter === 'recount' && !recountCount) statusFilter = 'all';
 
     filterHost.append(pills(opts, {
       value: statusFilter,
-      onChange: (v) => { statusFilter = v; paintList(); },
+      onChange: (v) => { statusFilter = v; paintList({ reorder: true }); },
     }));
   }
 
-  function paintList() {
+  function paintList({ reorder = false, focusAfter = null, focusCode = null } = {}) {
     clear(listHost);
     const allRows = st.summary();
     const sameNames = st.sameNameMap(allRows);
     paintFilters(allRows, sameNames);
 
     const filteredPool = applyStatusFilter(allRows, sameNames);
-    const rows = st.searchItems(query, { limit: query ? 90 : 48, rows: filteredPool });
+    let rows = st.searchItems(query, { limit: Infinity, rows: filteredPool });
+
+    // Giữ thứ tự đang hiện để các dòng khác không nhảy lung tung. Riêng món
+    // vừa nhập thì sinkToEnd() đã đẩy nó xuống cuối, món chưa kiểm nổi lên trên.
+    // Thứ tự xếp lại từ đầu khi tìm kiếm, đổi bộ lọc hoặc mở lại màn hình.
+    if (!reorder && frozenOrder) {
+      const pos = new Map(frozenOrder.map((c, i) => [c, i]));
+      rows = rows.slice().sort((a, b) => (pos.get(a.code) ?? 1e9) - (pos.get(b.code) ?? 1e9));
+    }
+    const total = rows.length;
+    rows = rows.slice(0, LIST_LIMIT);
+    frozenOrder = rows.map(r => r.code);
 
     if (!st.items.size) {
       listHost.append(empty({
@@ -200,6 +237,7 @@ function mount({ view, params }) {
         text: 'Nạp danh sách từ file Excel ở mục Danh mục, hoặc bấm Thêm hàng mới để kiểm trước rồi đối chiếu sau.',
         action: { label: 'Mở Danh mục', icon: 'ph-arrow-right', onClick: () => go('kiemke/danhmuc') },
       }));
+      paintDetail();
       return;
     }
     if (!rows.length) {
@@ -212,21 +250,224 @@ function mount({ view, params }) {
         text: msg,
         action: query
           ? { label: 'Thêm hàng mới', icon: 'ph-plus-circle', onClick: () => addAdhoc(query) }
-          : { label: 'Xem tất cả', icon: 'ph-funnel-x', onClick: () => { statusFilter = 'all'; paintList(); } },
+          : { label: 'Xem tất cả', icon: 'ph-funnel-x', onClick: () => { statusFilter = 'all'; paintList({ reorder: true }); } },
       }));
+      paintDetail();
       return;
     }
-    for (const row of rows) listHost.append(card(row, sameNames));
+
+    listHost.append(el('div', { class: 'inv-row inv-head', 'aria-hidden': 'true' }, [
+      el('span', { class: 'r-code', text: 'Mã' }),
+      el('span', { class: 'r-name', text: 'Tên hàng' }),
+      el('span', { class: 'r-loc', text: 'Vị trí' }),
+      el('span', { class: 'r-num', text: 'Sổ sách' }),
+      el('span', { class: 'r-num', text: 'Đã kiểm' }),
+      el('span', { class: 'r-status', text: 'Tình trạng' }),
+      el('span', { class: 'r-input', text: 'Nhập thêm' }),
+      el('span', { class: 'r-who', text: 'Người kiểm' }),
+      el('span', { class: 'r-caret' }),
+    ]));
+    for (const row of rows) listHost.append(rowEl(row, sameNames));
+    if (total > rows.length) {
+      listHost.append(el('div', { class: 'inv-more small muted', text: `Đang hiện ${fmt(rows.length)} / ${fmt(total)} mã. Gõ tìm hoặc chọn bộ lọc để thấy các mã còn lại.` }));
+    }
+
+    if (focusAfter) focusNextInput(focusAfter);
+    if (focusCode) focusInputOf(focusCode);
+    paintDetail();
+  }
+
+  /** Nhãn tình trạng có số: "Thừa 194", "Thiếu 2", "Đủ", "Chưa kiểm". */
+  function statusText(row) {
+    const diff = row.counted - row.bookQty;
+    if (row.counted === 0) return 'Chưa kiểm';
+    if (row.adhoc) return 'Ngoài danh sách';
+    if (diff > 0) return `Thừa ${fmt(diff)}`;
+    if (diff < 0) return `Thiếu ${fmt(-diff)}`;
+    return 'Đủ';
+  }
+
+  /**
+   * Ghi một lần nhập cho một mã. Mã có hàng cùng tên khác mã thì hỏi trước
+   * như ở thẻ chi tiết. after() chạy khi đã lưu xong.
+   */
+  /** Món vừa nhập xuống cuối danh sách, món chưa kiểm nổi lên để đếm tiếp. */
+  function sinkToEnd(code) {
+    if (!frozenOrder || !code) return;
+    const i = frozenOrder.indexOf(code);
+    if (i < 0) return;
+    frozenOrder.splice(i, 1);
+    frozenOrder.push(code);
+  }
+
+  function baoDaNhap(row, ok, dmg, note) {
+    const parts = [];
+    if (ok) parts.push(`${ok > 0 ? '+' : ''}${fmt(ok)}`);
+    if (dmg) parts.push(`${fmt(dmg)} hư`);
+    if (!ok && !dmg && note) parts.push('ghi chú');
+    toast(`Đã nhập thành công: ${row.name} ${parts.join(' · ')}`.trim(), { kind: 'ok', ms: 2200 });
+  }
+
+  function ghiSo(row, sameNames, { ok = 0, dmg = 0, note = '' }, after) {
+    if (st.isClosed()) { toast('Đợt kiểm đã chốt, chỉ xem được. Quản lý mở lại nếu cần sửa.', { kind: 'bad', ms: 3500 }); return; }
+    const key = st.nameKey(row.name);
+    const peers = key ? (sameNames?.get(key) || []).filter(r => r.code !== row.code) : [];
+    if (peers.length && !skipPromptKeys.has(key)) {
+      openSameNameModal({ row, peers, initial: { ok, dmg, note }, fromSubmit: true, onSaved: (savedCurrent) => { if (savedCurrent) sinkToEnd(row.code); after?.(); } });
+      return;
+    }
+    if (!st.addCount(row.code, { ok, damaged: dmg, note })) return;
+    baoDaNhap(row, ok, dmg, note);
+    sinkToEnd(row.code);
+    after?.();
+  }
+
+  /** Đưa con trỏ xuống ô nhập của dòng kế tiếp sau mã vừa nhập. */
+  function focusNextInput(code) {
+    requestAnimationFrame(() => {
+      const inputs = [...listHost.querySelectorAll('.row-qty')];
+      const i = inputs.findIndex(x => x.dataset.code === code);
+      const next = i >= 0 ? inputs[i + 1] : inputs[Math.min(lastFocusIndex, inputs.length - 1)];
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      next.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  let lastFocusIndex = 0;
+
+  /** Đưa con trỏ vào ô nhập của một mã cụ thể. */
+  function focusInputOf(code) {
+    requestAnimationFrame(() => {
+      const inp = [...listHost.querySelectorAll('.row-qty')].find(x => x.dataset.code === code);
+      if (!inp) return;
+      inp.focus({ preventScroll: true });
+      inp.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  /** Một dòng trong bảng. Bấm vào dòng mở chi tiết, gõ số + Enter để nhập nhanh. */
+  function rowEl(row, sameNames) {
+    const key = st.nameKey(row.name);
+    const peerCount = key ? Math.max(0, (sameNames?.get(key) || []).length - 1) : 0;
+    const entries = row.counted > 0 ? st.entriesFor(row.code) : [];
+    const last = entries[0];
+    const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
+
+    const locked = st.isClosed() || !st.canCount();
+    const qtyIn = el('input', {
+      class: 'input row-qty', type: 'number', inputmode: 'numeric', step: '1',
+      placeholder: locked ? '—' : '+ số', enterkeyhint: 'next',
+      disabled: locked ? '' : null,
+      'aria-label': `Nhập thêm số đếm cho ${row.name}`,
+      'data-code': row.code,
+    });
+    qtyIn.addEventListener('click', e => e.stopPropagation());
+    qtyIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const v = Math.round(n(qtyIn.value, 0));
+        const inputs = [...listHost.querySelectorAll('.row-qty')];
+        lastFocusIndex = Math.max(0, inputs.indexOf(qtyIn));
+        if (!v) { focusNextInput(row.code); return; }
+        const nextCode = inputs[inputs.indexOf(qtyIn) + 1]?.dataset.code || null;
+        ghiSo(row, sameNames, { ok: v }, () => { paintStats(); paintRecent(); paintList({ focusCode: nextCode }); });
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const inputs = [...listHost.querySelectorAll('.row-qty')];
+        const i = inputs.indexOf(qtyIn) + (e.key === 'ArrowDown' ? 1 : -1);
+        inputs[i]?.focus();
+        inputs[i]?.closest('.inv-row')?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Escape') {
+        qtyIn.value = ''; qtyIn.blur();
+      }
+    });
+
+    const open = () => openDetail(row.code);
+    return el('div', {
+      class: `inv-row status-${row.status}${row.counted > 0 ? ' is-counted' : ''}${detailCode === row.code ? ' is-open' : ''}`,
+      role: 'listitem', tabindex: '0',
+      'data-code': row.code,
+      onclick: open,
+      onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(); } },
+    }, [
+      el('span', { class: 'r-code mono', text: row.code }),
+      el('div', { class: 'r-name' }, [
+        el('span', { class: 'r-title', text: row.name, title: row.name }),
+        peerCount ? el('span', { class: 'r-peers', title: `${peerCount} mã khác cùng tên` }, [el('i', { class: 'ph ph-stack' }), String(peerCount)]) : null,
+        st.needsRecount(row) ? el('span', { class: 'r-recount', title: 'Lệch hơn 10% so với sổ sách, nên có người đếm lại' }, [el('i', { class: 'ph-bold ph-flag' }), 'Cần đếm lại']) : null,
+        el('span', { class: 'r-sub' }, [
+          el('span', { class: 'mono', text: row.code }),
+          row.location ? el('span', { text: ` · ${row.location}` }) : null,
+        ]),
+      ]),
+      el('span', { class: 'r-loc', text: row.location || '' }),
+      el('span', { class: 'r-num num', text: row.adhoc ? '—' : fmt(row.bookQty) }),
+      el('span', { class: 'r-num num r-counted', text: fmt(row.counted) }),
+      el('span', { class: 'r-status' }, [
+        el('span', { class: `chip ${STATUS[row.status].chip}`, text: statusText(row) }),
+        el('span', { class: 'r-ratio num', text: row.adhoc ? fmt(row.counted) : `${fmt(row.counted)}/${fmt(row.bookQty)}` }),
+      ]),
+      el('span', { class: 'r-input' }, [qtyIn]),
+      el('span', { class: 'r-who', title: nguoi.join(', ') }, last ? [
+        el('i', { class: 'ph-bold ph-check-circle' }),
+        el('span', { class: 'r-who-name', text: nguoi.length > 1 ? `${nguoi[0]} +${nguoi.length - 1}` : nguoi[0] }),
+        el('span', { class: 'r-who-time', text: fmtTime(last.at) }),
+      ] : []),
+      el('i', { class: 'ph ph-caret-right r-caret', 'aria-hidden': 'true' }),
+    ]);
+  }
+
+  function openDetail(code) {
+    detailCode = code;
+    drawer.hidden = false;
+    drawerBackdrop.hidden = false;
+    document.body.classList.add('inv-drawer-open');
+    for (const r of listHost.querySelectorAll('.inv-row.is-open')) r.classList.remove('is-open');
+    listHost.querySelector(`.inv-row[data-code="${CSS.escape(code)}"]`)?.classList.add('is-open');
+    paintDetail();
+  }
+
+  // Điện thoại: ngăn chi tiết che gần hết màn hình. Nhập xong thì đóng luôn
+  // để nhân viên thấy danh sách và bấm món kế tiếp, khỏi bấm X mỗi lần.
+  const laDienThoai = () => window.matchMedia('(max-width: 760px)').matches;
+  function dongTrenDienThoai() {
+    if (laDienThoai() && detailCode) closeDetail({ giuViTri: true });
+  }
+
+  function closeDetail({ giuViTri = false } = {}) {
+    const code = detailCode;
+    detailCode = null;
+    drawer.hidden = true;
+    drawerBackdrop.hidden = true;
+    document.body.classList.remove('inv-drawer-open');
+    clear(drawerBody);
+    const r = code && listHost.querySelector(`.inv-row[data-code="${CSS.escape(code)}"]`);
+    if (r) {
+      r.classList.remove('is-open');
+      if (giuViTri) { r.classList.add('is-flash'); setTimeout(() => r.classList.remove('is-flash'), 900); }
+      else r.focus({ preventScroll: true });
+    }
+  }
+
+  function paintDetail() {
+    if (!detailCode) return;
+    const allRows = st.summary();
+    const row = allRows.find(r => r.code === detailCode);
+    if (!row) { closeDetail(); return; }
+    clear(drawerBody);
+    drawerBody.append(card(row, st.sameNameMap(allRows)));
   }
 
   function paintRecent() {
     clear(recentHost);
     const recent = st.recentEntries(12);
     jumpRecentBtn.textContent = '';
-    jumpRecentBtn.append(
+    jumpRecentBtn.append(...[
       el('i', { class: 'ph ph-clock-counter-clockwise' }),
-      recent.length ? `Vừa nhập (${recent.length})` : 'Vừa nhập',
-    );
+      el('span', { class: 'btn-label', text: recent.length ? `Vừa nhập (${recent.length})` : 'Vừa nhập' }),
+      recent.length ? el('span', { class: 'btn-count', text: String(recent.length) }) : null,
+    ].filter(Boolean));
+    jumpRecentBtn.setAttribute('aria-label', recent.length ? `Vừa nhập (${recent.length})` : 'Vừa nhập');
 
     if (!recent.length) {
       recentHost.append(el('section', { class: 'panel' }, [
@@ -315,7 +556,37 @@ function mount({ view, params }) {
     paintAll();
   }
 
-  function paintAll() { paintStats(); paintList(); paintRecent(); }
+  function paintAll() { paintRound(); paintStats(); paintList(); paintRecent(); }
+
+  /** Dải báo đợt kiểm đã chốt (chỉ xem), kèm nút mở lại cho quản lý. */
+  function paintRound() {
+    clear(roundHost);
+    const info = st.closedInfo();
+    addBtn.disabled = Boolean(info) || !st.canAddItem();
+    view.classList.toggle('inv-locked', Boolean(info));
+    if (!info) return;
+    roundHost.append(el('div', { class: 'round-lock' }, [
+      el('i', { class: 'ph-bold ph-lock-simple' }),
+      el('div', { class: 'round-lock-text' }, [
+        el('b', { text: 'Đợt kiểm đã chốt' }),
+        el('span', { text: ` lúc ${fmtDateTime(info.at)} bởi ${info.by}. Số liệu chỉ xem, không nhập hay sửa được nữa.` }),
+      ]),
+      st.canClose() ? el('button', { class: 'btn btn-sm', type: 'button', onclick: moLai }, [
+        el('i', { class: 'ph ph-lock-simple-open' }), 'Mở lại đợt kiểm',
+      ]) : null,
+    ]));
+  }
+
+  async function moLai() {
+    const ly = await prompt({
+      title: 'Mở lại đợt kiểm',
+      label: 'Lý do mở lại (ghi vào nhật ký)',
+      placeholder: 'Ví dụ: đếm sót kho B, cần kiểm lại',
+      confirmLabel: 'Mở lại',
+    });
+    if (ly === null) return;
+    if (st.reopenRound(ly)) { toast('Đã mở lại đợt kiểm. Mọi người nhập tiếp được.', { kind: 'ok' }); paintAll(); }
+  }
 
   /* ---------- Card & Same-name modal ---------- */
 
@@ -398,20 +669,19 @@ function mount({ view, params }) {
       placeholder: '0', step: '1', 'aria-label': `Số lượng hư của ${row.name}`,
     });
     const noteIn = el('input', {
-      class: 'input', type: 'text', value: row.notes.at(-1) || '',
-      placeholder: 'Ghi chú nếu có (vỡ, sai tên, vị trí...)',
+      class: 'input', type: 'text',
+      placeholder: 'Ghi chú (vỡ, sai tên, vị trí...)',
       'aria-label': `Ghi chú của ${row.name}`,
     });
 
     const saveSingle = ({ ok, dmg, note }) => {
-      st.addCount(row.code, { ok, damaged: dmg, note });
-      const parts = [];
-      if (ok) parts.push(`${fmt(ok)} đủ`);
-      if (dmg) parts.push(`${fmt(dmg)} hư`);
-      toast(`${row.name}: ${parts.join(' + ') || 'đã lưu ghi chú'}`, { kind: 'ok', ms: 2000 });
+      if (!st.addCount(row.code, { ok, damaged: dmg, note })) return;
+      baoDaNhap(row, ok, dmg, note);
+      sinkToEnd(row.code);
       okIn.value = '1'; dmgIn.value = '';
       addLabel();
       paintAll();
+      dongTrenDienThoai();
     };
 
     const submit = () => {
@@ -430,8 +700,9 @@ function mount({ view, params }) {
           initial: { ok, dmg, note },
           fromSubmit: true,
           onSaved: (savedCurrent) => {
-            if (savedCurrent) { okIn.value = '1'; dmgIn.value = ''; addLabel(); }
+            if (savedCurrent) { okIn.value = '1'; dmgIn.value = ''; addLabel(); sinkToEnd(row.code); }
             paintAll();
+            if (savedCurrent) dongTrenDienThoai();
           },
         });
         return;
@@ -523,7 +794,8 @@ function mount({ view, params }) {
               searchInput.value = p.code;
               query = p.code;
               clearBtn.hidden = false;
-              paintList();
+              closeDetail();
+              paintList({ reorder: true });
             },
           }, [el('i', { class: 'ph ph-magnifying-glass' }), 'Xem']),
         ]))),
@@ -534,22 +806,43 @@ function mount({ view, params }) {
     const pct = row.bookQty > 0 ? Math.min(100, Math.round((row.counted / row.bookQty) * 100)) : 0;
     const statusColor = row.counted === 0 ? 'var(--fg-muted)' : STATUS[row.status].color;
 
-    // Hiển thị đơn giản: luôn là "Sổ sách X"
-    const ratioNote = row.adhoc
-      ? 'Ngoài danh sách'
-      : `Sổ sách ${fmt(row.bookQty)}`;
+    // Một nhãn duy nhất nói rõ tình trạng kèm con số: "Thừa 197", "Thiếu 2", "Đủ".
+    const diff = row.counted - row.bookQty;
+    const statusText = row.counted === 0 ? 'Chưa kiểm'
+      : row.adhoc ? 'Ngoài danh sách'
+      : diff > 0 ? `Thừa ${fmt(diff)}`
+      : diff < 0 ? `Thiếu ${fmt(-diff)}`
+      : 'Đủ';
 
-    return el('article', {
-      class: `card status-${row.status}${satisfied ? ' is-done' : ''}`,
-      ...(satisfied && { 'data-label': `ĐÃ KIỂM KÊ ${fmt(row.counted)} / ${fmt(row.bookQty)}` }),
-    }, [
+    // Thẻ chỉ hiện trong ngăn chi tiết, đủ chỗ: mở sẵn ô Hư và Ghi chú, khỏi bấm thêm.
+    const extraBox = el('div', { class: 'card-extra' }, [
+      el('label', { class: 'card-extra-dmg' }, [el('span', { text: 'Hư' }), dmgIn]),
+      el('div', { class: 'card-extra-note' }, [noteIn]),
+    ]);
+
+    // Dải "Đã kiểm" ở đầu thẻ: người khác nhìn là biết món này có người đếm rồi,
+    // ai đếm, lúc nào. Thẻ vẫn nhập thêm và đếm lại được như thường.
+    const khoaThe = st.isClosed() || !st.canCount();
+    let flag = null;
+    if (row.counted > 0 && entries.length) {
+      const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
+      const last = entries[0];
+      flag = el('div', { class: 'card-flag' }, [
+        el('i', { class: 'ph-bold ph-check-circle' }),
+        el('b', { text: 'Đã kiểm' }),
+        el('span', { class: 'card-flag-who', text: nguoi.length > 1 ? `${nguoi[0]} +${nguoi.length - 1} người` : nguoi[0], title: nguoi.join(', ') }),
+        el('span', { class: 'card-flag-time', text: fmtTime(last.at), title: nhanDayDu(last) }),
+      ]);
+    }
+
+    return el('article', { class: `card status-${row.status}${satisfied ? ' is-done' : ''}${row.counted > 0 ? ' is-counted' : ''}` }, [
+      flag,
       el('div', { class: 'card-top' }, [
         el('div', { class: 'card-id' }, [
-          el('div', { class: 'card-name', text: row.name }),
+          el('div', { class: 'card-name', text: row.name, title: row.name }),
           el('div', { class: 'card-meta' }, [
             el('span', { class: 'c', text: row.code }),
-            row.location ? el('span', {}, [el('i', { class: 'ph ph-map-pin' }), ' ', row.location]) : null,
-            el('span', { class: `chip ${STATUS[row.status].chip}`, text: STATUS[row.status].label }),
+            row.location ? el('span', { class: 'card-loc' }, [el('i', { class: 'ph ph-map-pin' }), row.location]) : null,
             peersToggle,
           ]),
         ]),
@@ -558,99 +851,100 @@ function mount({ view, params }) {
             el('span', { class: 'ratio-cur', style: row.counted ? `color:${statusColor}` : '', text: fmt(row.counted) }),
             row.bookQty > 0 ? el('span', { class: 'ratio-sep', text: ` / ${fmt(row.bookQty)}` }) : null,
           ]),
-          el('div', { class: 'card-ratio-sub', style: row.counted ? `color:${statusColor}` : '', text: ratioNote }),
+          el('span', { class: `chip ${STATUS[row.status].chip} card-status`, text: statusText }),
         ]),
       ]),
       row.bookQty > 0 ? el('div', { class: 'meter card-progress-bar' }, [
         el('span', { style: `width:${pct}%;background:${statusColor}` }),
       ]) : null,
       peersBox,
-      el('div', { class: 'card-entry-stack' }, [
-        el('div', { class: 'card-entry-nums' }, [
-          el('div', { class: 'stepper-wrap' }, [
-            el('span', { text: 'Số đủ' }),
-            el('div', { class: 'stepper' }, [stepMinus, okIn, stepPlus]),
-          ]),
-          el('label', { class: 'entry-num dmg' }, [el('span', { text: 'Số hư' }), dmgIn]),
-          addButton,
-        ]),
-        el('div', { class: 'card-entry-note' }, [
-          el('div', { class: 'note-in' }, [noteIn]),
-          row.counted > 0 ? el('button', {
-            class: 'btn card-recount-btn', type: 'button',
-            title: 'Đếm lại món này: nhập con số đếm được lần này, app tự trừ hoặc cộng phần chênh',
-            onclick: () => openRecount(row),
-          }, [el('i', { class: 'ph ph-arrow-counter-clockwise' }), 'Đếm lại']) : null,
-          remaining > 0 ? el('button', {
-            class: 'btn btn-soft card-match-btn', type: 'button',
-            title: `Nhập thêm ${fmt(remaining)} để khớp đủ sổ sách`,
-            onclick: () => { okIn.value = String(remaining); addLabel(); submit(); },
-          }, [el('i', { class: 'ph ph-check' }), `Đủ (+${fmt(remaining)})`]) : null,
-        ]),
+      !khoaThe ? null : el('div', { class: 'card-locked small' }, [
+        el('i', { class: 'ph ph-lock-simple' }), st.isClosed() ? 'Đợt kiểm đã chốt, chỉ xem.' : 'Tài khoản này chỉ được xem, không nhập số.',
+      ]),
+      khoaThe ? null : el('div', { class: 'card-actions' }, [
+        el('div', { class: 'stepper' }, [stepMinus, okIn, stepPlus]),
+        addButton,
+        remaining > 0 ? el('button', {
+          class: 'btn btn-soft card-match-btn', type: 'button',
+          title: `Nhập thêm ${fmt(remaining)} để khớp đủ sổ sách`,
+          onclick: () => { okIn.value = String(remaining); addLabel(); submit(); },
+        }, [el('i', { class: 'ph ph-check' }), `Đủ +${fmt(remaining)}`]) : null,
+      ]),
+      khoaThe ? null : extraBox,
+      khoaThe || !(row.counted > 0) ? null : el('div', { class: 'card-links' }, [
+        row.counted > 0 ? el('button', {
+          class: 'card-link', type: 'button',
+          title: 'Đếm lại món này: nhập con số đếm được lần này, app tự trừ hoặc cộng phần chênh',
+          onclick: () => openRecount(row),
+        }, [el('i', { class: 'ph ph-arrow-counter-clockwise' }), 'Đếm lại']) : null,
       ]),
       entries.length ? historySection(row, entries) : null,
     ]);
   }
 
+  /** Lịch sử gọn: một dòng tóm tắt lần mới nhất, bấm mới xem đủ. */
   function historySection(row, entries) {
     const isExpanded = expandedHistoryCodes.has(row.code);
-    const hasMore = entries.length > HISTORY_PREVIEW;
-    const shown = isExpanded ? entries : entries.slice(0, HISTORY_PREVIEW);
-    const hiddenCount = entries.length - HISTORY_PREVIEW;
+    const last = entries[0];
+    const toggle = () => {
+      if (isExpanded) expandedHistoryCodes.delete(row.code);
+      else expandedHistoryCodes.add(row.code);
+      paintList();
+    };
+    const lastQty = `${last.ok > 0 ? '+' : ''}${fmt(last.ok ?? 0)}${last.damaged ? ` · ${fmt(last.damaged)} hư` : ''}`;
 
-    const list = el('div', { class: `card-history-list${isExpanded ? ' is-expanded' : ''}` },
-      shown.map(e => historyRow(e, { onChange: paintAll })),
-    );
-
-    return el('div', { class: 'card-history' }, [
-      el('div', { class: 'card-history-head' }, [
-        el('span', { class: 'small muted', style: 'font-weight:600', text: `Các lần nhập (${fmt(entries.length)})` }),
-        hasMore ? el('button', {
-          class: 'btn btn-xs btn-ghost',
-          type: 'button',
-          onclick: () => {
-            if (isExpanded) expandedHistoryCodes.delete(row.code);
-            else expandedHistoryCodes.add(row.code);
-            paintList();
-          },
-        }, [
-          el('i', { class: `ph ${isExpanded ? 'ph-caret-up' : 'ph-list-plus'}` }),
-          isExpanded ? 'Thu gọn' : `Xem tất cả (${fmt(entries.length)})`,
-        ]) : null,
+    return el('div', { class: `card-history${isExpanded ? ' is-open' : ''}` }, [
+      el('button', { class: 'card-history-sum', type: 'button', onclick: toggle, 'aria-expanded': isExpanded ? 'true' : 'false' }, [
+        avatar(people.de(last.byId, last.by), { size: 20, title: last.by || '' }),
+        el('span', { class: 'hs-who', text: last.by || 'Không rõ' }),
+        el('span', { class: 'hs-time', text: fmtTime(last.at), title: nhanDayDu(last) }),
+        el('span', { class: 'hs-qty num', text: lastQty }),
+        el('span', { class: 'hs-count', text: entries.length > 1 ? `${fmt(entries.length)} lần` : '' }),
+        el('i', { class: `ph ${isExpanded ? 'ph-caret-up' : 'ph-caret-down'}` }),
       ]),
-      list,
-      hasMore && !isExpanded ? el('button', {
-        class: 'history-more-btn',
-        type: 'button',
-        onclick: () => {
-          expandedHistoryCodes.add(row.code);
-          paintList();
-        },
-      }, [
-        el('span', { class: 'history-dots', text: '•••' }),
-        el('span', { text: `Còn ${fmt(hiddenCount)} lần nhập cũ hơn · Bấm để xem đầy đủ` }),
-      ]) : null,
+      isExpanded ? el('div', { class: 'card-history-list is-expanded' },
+        entries.map(e => historyRow(e, { onChange: paintAll })),
+      ) : null,
     ]);
   }
 
   function historyRow(entry, { onChange = paintAll } = {}) {
     const item = st.itemByCode(entry.code);
-    // Khóa chỉnh sửa - chỉ được thêm lần nhập mới, không được sửa lần cũ
-    const canEdit = false;
+    // Nhân viên không sửa lần nhập cũ (chỉ nhập thêm, trừ bớt hoặc Đếm lại).
+    // Quản lý, quản trị sửa hoặc xóa được, có ghi nhật ký. Đợt đã chốt: không ai.
+    const canEdit = st.canModifyEntry(entry);
 
     let qtyNode;
-    // Luôn hiển thị read-only, không cho sửa
-    qtyNode = el('span', {
-      class: 'hist-qty-ro num',
-      title: 'Lần nhập đã lưu không được chỉnh sửa',
-      text: `${entry.ok > 0 ? '+' : ''}${fmt(entry.ok ?? 0)} đủ`,
-    });
+    if (canEdit) {
+      qtyNode = el('input', {
+        class: 'input input-num hist-qty-edit num', type: 'number', inputmode: 'numeric', step: '1',
+        value: String(entry.ok ?? 0),
+        title: 'Quản lý sửa số của lần nhập này',
+        'aria-label': `Sửa số đủ của lần nhập lúc ${fmtTime(entry.at)}`,
+      });
+      const luuSua = () => {
+        const v = Math.round(n(qtyNode.value, 0));
+        if (v === (entry.ok ?? 0)) return;
+        if (st.editCount(entry._id, { ok: v })) {
+          toast(`Đã sửa lần nhập của ${entry.by || 'không rõ'}: ${fmt(entry.ok ?? 0)} → ${fmt(v)}`, { kind: 'ok' });
+          onChange();
+        }
+      };
+      qtyNode.addEventListener('change', luuSua);
+      qtyNode.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); qtyNode.blur(); } });
+    } else {
+      qtyNode = el('span', {
+        class: 'hist-qty-ro num',
+        title: st.isClosed() ? 'Đợt kiểm đã chốt' : 'Muốn sửa thì dùng Đếm lại, hoặc nhờ quản lý',
+        text: `${entry.ok > 0 ? '+' : ''}${fmt(entry.ok ?? 0)} đủ`,
+      });
+    }
 
     return el('div', { class: `hist-row${canEdit ? ' is-mine' : ''}` }, [
       avatar(people.de(entry.byId, entry.by), { size: 24, title: entry.by || '' }),
       el('div', { class: 'hist-info' }, [
         el('div', { class: 'hist-meta' }, [
-          el('span', { class: 'hist-who', text: canEdit ? 'Bạn' : (entry.by || 'Không rõ') }),
+          el('span', { class: 'hist-who', text: entry.by || 'Không rõ' }),
           el('span', { class: 'feed-dot', text: '·' }),
           el('span', { class: 'hist-time', text: fmtTime(entry.at), title: nhanDayDu(entry) }),
           entry.editedAt ? el('span', { class: 'feed-edited', title: nhanDayDu(entry) }, [
@@ -675,7 +969,7 @@ function mount({ view, params }) {
             });
             if (!okDel) return;
             if (!st.removeCount(entry._id)) {
-              toast('Không thể xóa lần nhập của người khác', { kind: 'bad' });
+              toast('Không xóa được lần nhập này', { kind: 'bad' });
               return;
             }
             toast('Đã xóa lần nhập', { kind: 'ok' });
@@ -718,11 +1012,12 @@ function mount({ view, params }) {
         value: defaultChecked ? seedDmg : '',
         'aria-label': `Số lượng hư cho ${target.code}`,
       });
-      const existingNote = target.notes.at(-1) || '';
+      // Không điền sẵn ghi chú cũ: nếu điền, bấm Lưu là ghi trùng ghi chú đó thêm lần nữa.
+      const existingNote = '';
       const noteIn = el('input', {
         class: 'input', type: 'text',
         placeholder: 'Ghi chú...',
-        value: defaultChecked ? (seedNote || existingNote) : existingNote,
+        value: defaultChecked ? seedNote : '',
         'aria-label': `Ghi chú cho ${target.code}`,
       });
 
@@ -914,6 +1209,7 @@ function mount({ view, params }) {
   }
 
   async function addAdhoc(seed) {
+    if (st.isClosed()) { toast('Đợt kiểm đã chốt, không thêm hàng được. Quản lý mở lại đợt kiểm trước.', { kind: 'bad', ms: 4000 }); return; }
     // Hiển thị modal để nhập cả mã và tên
     const codeIn = el('input', { class: 'input', value: '', placeholder: 'TL-001, BEP-005, v.v.' });
     const nameIn = el('input', { class: 'input', value: seed || '', placeholder: 'Ví dụ: Tủ lạnh mini' });
@@ -1018,11 +1314,49 @@ function mount({ view, params }) {
 
   const offs = [
     on('store:changed', ({ collection }) => {
-      if (collection === 'items' || collection === 'counts') { paintStats(); paintRecent(); }
+      if (collection !== 'items' && collection !== 'counts') return;
+      paintStats(); paintRecent();
+      // Số của người khác vừa về: vẽ lại bảng, trừ khi mình đang gõ dở một ô.
+      const a = document.activeElement;
+      const dangGo = a && (listHost.contains(a) || drawer.contains(a)) && a.matches('input') && a.value !== '';
+      if (dangGo) return;
+      const focusCode = a?.classList?.contains('row-qty') ? a.dataset.code : null;
+      paintList();
+      if (focusCode) listHost.querySelector(`.row-qty[data-code="${CSS.escape(focusCode)}"]`)?.focus({ preventScroll: true });
     }),
-    on('stocktake:items-replaced', paintAll),
+    on('stocktake:items-replaced', () => { frozenOrder = null; paintAll(); }),
+    on('stocktake:closed', () => paintAll()),
+    on('stocktake:locked', () => toast('Đợt kiểm đã chốt, không ghi được nữa.', { kind: 'bad' })),
+    on('stocktake:denied', ({ viec }) => toast(`Tài khoản này không được ${viec}. Nhờ quản trị cấp quyền.`, { kind: 'bad', ms: 4000 })),
+    on('perms:changed', () => paintAll()),
+    on('store:changed', ({ collection }) => { if (collection === 'lists') paintAll(); }),
   ];
-  return () => { offs.forEach(off => off()); onType.cancel?.(); };
+  // Hàng tiêu đề bảng (Mã, Tên hàng, ...) dính ngay dưới thanh trên cùng, và dưới
+  // ô tìm nếu ô tìm cũng đang dính (điện thoại). Đo lại khi đổi cỡ màn hình.
+  const topbar = document.querySelector('.topbar');
+  const setStickyTop = () => {
+    let top = 0;
+    if (topbar && getComputedStyle(topbar).position === 'sticky') top += topbar.offsetHeight;
+    if (searchPanel && getComputedStyle(searchPanel).position === 'sticky') {
+      // Cộng cả khe giữa ô tìm và bảng, khe đó được ô tìm che bằng màu nền.
+      const gap = parseFloat(getComputedStyle(searchPanel.parentElement).rowGap) || 0;
+      top += searchPanel.offsetHeight + gap;
+    }
+    view.style.setProperty('--inv-sticky-top', `${top}px`);
+  };
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(setStickyTop) : null;
+  if (ro) { if (topbar) ro.observe(topbar); if (searchPanel) ro.observe(searchPanel); }
+  addEventListener('resize', setStickyTop);
+  setStickyTop();
+
+  return () => {
+    ro?.disconnect();
+    removeEventListener('resize', setStickyTop);
+    view.style.removeProperty('--inv-sticky-top');
+    offs.forEach(off => off()); onType.cancel?.();
+    document.removeEventListener('keydown', onEsc);
+    document.body.classList.remove('inv-drawer-open');
+  };
 }
 
 export default MODULE;

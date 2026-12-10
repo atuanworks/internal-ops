@@ -2,11 +2,14 @@
 
 import { on } from '../../core/bus.js';
 import * as excel from '../../core/excel.js';
-import { confirm, empty, field, modal, pills, toast } from '../../core/ui.js';
-import { clear, debounce, el, fmt, fold, matchesAll, n, STATUS } from '../../core/util.js';
+import { confirm, empty, field, modal, pills, prompt, toast } from '../../core/ui.js';
+import { clear, debounce, el, fmt, fmtDateTime, fold, matchesAll, n, STATUS } from '../../core/util.js';
+import { collection } from '../../core/store.js';
 import { ghi } from '../../domain/activity.js';
 import * as st from '../../domain/stocktake.js';
 import * as chiNhanh from '../../domain/branches.js';
+import * as auth from '../../core/auth.js';
+import * as perms from '../../core/perms.js';
 
 const HEADER_SPEC = {
   code: ['ma tai san', 'ma ccdc', 'ma hang', 'ma san pham', 'ma vat tu', 'ma', 'code', 'sku'],
@@ -19,6 +22,7 @@ const HEADER_SPEC = {
 const MODULE = {
   id: 'danhmuc',
   roles: ['admin', 'manager'],   // nhân viên không sửa danh mục, không chốt sổ
+  perm: 'danhmuc',   // quyền chỉnh ở mục Người dùng › Phân quyền
   title: 'Danh mục',
   short: 'Danh mục',
   icon: 'ph-list-dashes',
@@ -50,9 +54,12 @@ function mount({ view }) {
   host = el('div', {});
   filterHost = el('div', {});
 
+  const dropTarget = el('div', { class: 'drop-target small' });
+  const branchHost = el('div', {});
   const dropzone = el('div', { class: 'dropzone' }, [
     el('i', { class: 'ph ph-file-xls drop-icon', 'aria-hidden': 'true' }),
     el('strong', { text: 'Kéo thả file Excel vào đây hoặc chọn thao tác bên dưới' }),
+    dropTarget,
     el('p', { class: 'muted small', style: 'margin:0;max-width:56ch', text: 'Tự động nhận diện sheet và các cột "Mã tài sản / Mã hàng", "Tên tài sản / Tên hàng", "Số lượng / SL tồn", "Vị trí".' }),
     el('div', { class: 'dropzone-actions' }, [
       el('button', { class: 'btn btn-primary', type: 'button', onclick: () => importExcel({ mode: 'replace' }) },
@@ -75,6 +82,7 @@ function mount({ view }) {
 
   view.append(
     el('div', { class: 'stack' }, [
+      branchHost,
       dropzone,
       el('section', { class: 'panel' }, [
         el('div', { class: 'panel-head' }, [
@@ -92,6 +100,88 @@ function mount({ view }) {
       ]),
     ]),
   );
+
+  /* ---------- Danh mục theo chi nhánh ---------- */
+
+  /** Tình hình danh sách của một chi nhánh, đọc thẳng dữ liệu đang có trên máy. */
+  function branchStats(code) {
+    const list = collection('lists').all()
+      .filter(l => (l.branch || '') === code)
+      .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)))[0] || null;
+    const items = collection('items').all().filter(i => (i.branch || '') === code
+      && (i.adhoc || !list || !i.batch || i.batch === list.batch));
+    const codes = new Set(items.map(i => i.code));
+    const daKiem = new Set(collection('counts').all()
+      .filter(c => (c.branch || '') === code && codes.has(c.code)).map(c => c.code)).size;
+    return { list, soMa: items.length, daKiem, closed: Boolean(list?.closedAt) };
+  }
+
+  function paintBranches() {
+    clear(branchHost);
+    const ds = chiNhanh.list();
+    const cur = chiNhanh.current();
+    clear(dropTarget);
+    if (ds.length) {
+      dropTarget.append(
+        el('i', { class: 'ph ph-storefront' }),
+        ' Đang xem và nạp cho: ',
+        el('b', { text: chiNhanh.nameOf(cur) }),
+        chiNhanh.canSwitch() ? el('span', { class: 'muted', text: ' (khi nạp vẫn chọn lại được chi nhánh)' }) : null,
+      );
+    }
+    // Chỉ ai chuyển được chi nhánh (quản trị) mới cần xem tổng quan mọi chi nhánh.
+    if (!chiNhanh.canSwitch()) return;
+
+    const laAdmin = !auth.user() || auth.can('admin');
+    const cards = ds.map(b => {
+      const t = branchStats(b.code);
+      const pct = t.soMa ? Math.round((t.daKiem / t.soMa) * 100) : 0;
+      const dangChon = b.code === cur;
+      return el('div', {
+        class: `bl-card${dangChon ? ' is-current' : ''}${t.closed ? ' is-closed' : ''}`,
+        role: 'button', tabindex: '0',
+        title: dangChon ? 'Đang xem chi nhánh này' : `Chuyển sang xem ${b.name}`,
+        onclick: () => { if (!dangChon) chiNhanh.setCurrent(b.code); },
+        onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); chiNhanh.setCurrent(b.code); } },
+      }, [
+        el('div', { class: 'bl-top' }, [
+          el('i', { class: 'ph ph-storefront' }),
+          el('b', { class: 'bl-name', text: b.name }),
+          t.closed ? el('span', { class: 'chip chip-none bl-chip' }, [el('i', { class: 'ph ph-lock-simple' }), ' Đã chốt'])
+            : dangChon ? el('span', { class: 'chip chip-accent bl-chip', text: 'Đang xem' }) : null,
+        ]),
+        t.list
+          ? el('div', { class: 'bl-sub small muted', text: `${fmt(t.soMa)} mã · nạp ${fmtDateTime(t.list.uploadedAt)} bởi ${t.list.by || 'không rõ'}` })
+          : el('div', { class: 'bl-sub small muted', text: t.soMa ? `${fmt(t.soMa)} mã (thêm tay)` : 'Chưa có danh sách' }),
+        t.soMa ? el('div', { class: 'bl-progress' }, [
+          el('div', { class: 'meter' }, [el('span', { style: `width:${pct}%` })]),
+          el('span', { class: 'small num', text: `Đã kiểm ${fmt(t.daKiem)}/${fmt(t.soMa)}` }),
+        ]) : null,
+        perms.can('danhmuc') ? el('button', {
+          class: 'btn btn-sm bl-upload', type: 'button',
+          onclick: (e) => { e.stopPropagation(); importExcel({ mode: 'replace', branch: b.code }); },
+        }, [el('i', { class: 'ph ph-upload-simple' }), t.list ? 'Nạp file mới' : 'Nạp file']) : null,
+      ]);
+    });
+
+    const addTile = laAdmin ? el('button', {
+      class: 'bl-card bl-add', type: 'button',
+      onclick: async () => {
+        const ten = await prompt({ title: 'Thêm chi nhánh', label: 'Tên chi nhánh', placeholder: 'Ví dụ: Chi nhánh Hậu Giang', confirmLabel: 'Thêm' });
+        if (!ten) return;
+        const b = chiNhanh.add(ten);
+        if (b) { toast(`Đã thêm ${b.name}`, { kind: 'ok' }); chiNhanh.setCurrent(b.code); }
+      },
+    }, [el('i', { class: 'ph ph-plus-circle' }), el('span', { text: 'Thêm chi nhánh' })]) : null;
+
+    branchHost.append(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [
+        el('h2', { text: ds.length ? `Danh sách theo chi nhánh (${ds.length})` : 'Chi nhánh' }),
+        el('span', { class: 'small muted', text: ds.length ? 'Bấm một chi nhánh để xem danh mục của chi nhánh đó.' : 'Chưa có chi nhánh. Thêm chi nhánh để mỗi nơi có danh sách và người kiểm riêng.' }),
+      ]),
+      el('div', { class: 'panel-body' }, [el('div', { class: 'bl-grid' }, [...cards, addTile])]),
+    ]));
+  }
 
   function applyFilter(rows, sameNames) {
     switch (statusFilter) {
@@ -226,7 +316,7 @@ function mount({ view }) {
 
   /* ---------- actions ---------- */
 
-  async function importExcel({ mode, file = null }) {
+  async function importExcel({ mode, file = null, branch = null }) {
     if (!file) file = await excel.pickFile();
     if (!file) return;
     let sheets;
@@ -303,7 +393,7 @@ function mount({ view }) {
     // Có chi nhánh và người nạp được chọn chi nhánh (admin): hỏi nạp cho chi nhánh nào.
     // Mỗi chi nhánh giữ danh sách riêng, nạp cho chi nhánh này không đụng chi nhánh khác.
     if (chiNhanh.canSwitch() && chiNhanh.list().length) {
-      const dich = await chonChiNhanh({ mode, soMa: final.length, tong: totalQty, chiTiet });
+      const dich = await chonChiNhanh({ mode, soMa: final.length, tong: totalQty, chiTiet, macDinh: branch });
       if (!dich) return;
       chiNhanh.setCurrent(dich);
       if (mode === 'replace') {
@@ -340,13 +430,14 @@ function mount({ view }) {
   }
 
   /** Hỏi nạp danh sách cho chi nhánh nào. Trả về mã chi nhánh, hoặc null nếu hủy. */
-  function chonChiNhanh({ mode, soMa, tong, chiTiet }) {
+  function chonChiNhanh({ mode, soMa, tong, chiTiet, macDinh = null }) {
     return new Promise((resolve) => {
       let chosen = null;
       const hienTai = chiNhanh.current();
+      const chon = macDinh || hienTai;
       const sel = el('select', { class: 'input' }, chiNhanh.list().map(b => {
         const o = el('option', { value: b.code, text: b.name });
-        if (b.code === hienTai) o.selected = true;
+        if (b.code === chon) o.selected = true;
         return o;
       }));
       const ghiChu = el('p', { class: 'small muted' });
@@ -451,8 +542,13 @@ function mount({ view }) {
   }
 
   paint();
-  const off = on('store:changed', ({ collection }) => { if (collection !== 'adjust') paint(); });
-  return () => { off(); onType.cancel?.(); };
+  const off = on('store:changed', ({ collection: c }) => {
+    if (c !== 'adjust') paint();
+    if (c === 'lists' || c === 'items' || c === 'counts' || c === 'branches') paintBranches();
+  });
+  const offB = on('branch:changed', () => { paintBranches(); paint(); });
+  paintBranches();
+  return () => { off(); offB(); onType.cancel?.(); };
 }
 
 export default MODULE;

@@ -243,6 +243,11 @@ export async function syncNow({ silent = false } = {}) {
           queueMicrotask(() => syncNow({ silent: true }).catch(() => {}));
         }
       }
+      // Phân quyền của nhóm: quản trị đổi là máy này đổi theo.
+      if (res?.perms) {
+        const permsMod = await import('./perms.js');
+        permsMod.apply(res.perms);
+      }
       // Apply what came back.
       let pulled = 0;
       for (const [name, records] of Object.entries(res?.changes || {})) {

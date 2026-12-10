@@ -7,8 +7,9 @@
 
 import {
   handler, getDb, auth, safeName, body, clean, stamp, unclean, ensureIndexes, HttpError,
-  canPush, canUseApp, appOfCollection, branchScope, recordProblem, BRANCH_SCOPED,
+  canPush, canUseApp, appOfCollection, branchScope, recordProblem, BRANCH_SCOPED, PERM_TABLES,
 } from './_lib.js';
+import { getPerms, allowed } from './_perms.js';
 
 const DEFAULT_COLLECTIONS = ['items', 'counts', 'adjust', 'activity', 'branches', 'lists'];
 
@@ -39,7 +40,57 @@ export default handler(async (req, res) => {
   const rejected = [];         // từng bản ghi bị từ chối: { collection, id, reason }
   const scope = branchScope(user);
 
-  for (const [rawName, records] of Object.entries(changes)) {
+  // Đợt kiểm của chi nhánh đã chốt thì không nhận thêm số kiểm, số hư, thanh lý.
+  // Xem lần nạp danh sách mới nhất của chi nhánh: có closedAt là đã khóa.
+  const LOCKED_BY_CLOSE = new Set(['counts', 'adjust']);
+  const closedCache = new Map();
+  async function branchClosed(branch) {
+    const key = branch || '';
+    if (closedCache.has(key)) return closedCache.get(key);
+    const byBranch = branch ? { branch } : { $or: [{ branch: null }, { branch: '' }, { branch: { $exists: false } }] };
+    const lst = await db.collection('lists')
+      .find({ _ws: workspace, deleted: { $ne: true }, ...byBranch })
+      .sort({ uploadedAt: -1 }).limit(1).next();
+    const closed = Boolean(lst?.closedAt);
+    closedCache.set(key, closed);
+    return closed;
+  }
+
+  // Phân quyền của nhóm (quản trị chỉnh ở mục Người dùng).
+  const perms = await getPerms(workspace);
+  const KHONG_DUOC = 'không có quyền';
+
+  /** Bản ghi này cần quyền gì, và tài khoản có quyền đó không. Trả về lý do từ chối. */
+  function permProblem(name, doc, cur) {
+    if (!user) return '';
+    const co = (id) => allowed(perms, user, id);
+    if (name === 'counts') {
+      if (!cur) return co('kiem') ? '' : KHONG_DUOC;
+      if (cur._createdBy && cur._createdBy !== user.id) return co('sualannhap') ? '' : 'không được sửa lần nhập của người khác';
+      return co('kiem') ? '' : KHONG_DUOC;
+    }
+    if (name === 'adjust') return co('thanhly') ? '' : KHONG_DUOC;
+    if (name === 'items') {
+      if (doc.adhoc === true && (!cur || cur.adhoc === true)) return co('hangmoi') || co('danhmuc') ? '' : KHONG_DUOC;
+      return co('danhmuc') ? '' : 'không được sửa danh mục';
+    }
+    if (name === 'lists') {
+      if (!cur) return co('danhmuc') ? '' : 'không được nạp danh sách';
+      const doiChot = String(cur.closedAt || '') !== String(doc.closedAt || '');
+      const doiLo = String(cur.batch || '') !== String(doc.batch || '') || String(cur.uploadedAt || '') !== String(doc.uploadedAt || '');
+      if (doiChot && !co('chot')) return 'không được chốt hay mở lại đợt kiểm';
+      if (doiLo && !co('danhmuc')) return 'không được nạp danh sách';
+      if (!doiChot && !doiLo && !co('chot') && !co('danhmuc')) return KHONG_DUOC;
+      return '';
+    }
+    return '';
+  }
+
+  // Mở lại hay chốt đợt kiểm gửi cùng đợt với số kiểm thì xử lý danh sách trước.
+  const order = Object.keys(changes).sort((a, b) => (a === 'lists' ? -1 : b === 'lists' ? 1 : 0));
+
+  for (const rawName of order) {
+    const records = changes[rawName];
     if (!Array.isArray(records) || !records.length) continue;
     const name = safeName(rawName);
     if (!canPush(user, name)) {
@@ -50,6 +101,17 @@ export default handler(async (req, res) => {
     const coll = db.collection(name);
     await ensureIndexes(db, name);
     const ops = [];
+
+    // Bản ghi đang có trên máy chủ: cần để biết là thêm mới hay sửa, sửa của ai,
+    // có đổi trạng thái chốt không.
+    let existing = new Map();
+    if (user && PERM_TABLES.has(name)) {
+      const ids = records.map(r => `${workspace}:${String(r?._id || '').trim()}`).filter(id => !id.endsWith(':'));
+      const found = await coll.find({ _id: { $in: ids } })
+        .project({ _createdBy: 1, closedAt: 1, batch: 1, uploadedAt: 1, adhoc: 1 }).toArray();
+      existing = new Map(found.map(d => [d._id, d]));
+    }
+
     for (const raw of records) {
       const doc = stamp(clean(raw, workspace), user);
       if (!doc) continue;
@@ -60,12 +122,20 @@ export default handler(async (req, res) => {
       const problem = recordProblem(user, name, doc);
       if (problem) { rejected.push({ collection: name, id: doc._key, reason: problem }); continue; }
 
+      const thieuQuyen = permProblem(name, doc, existing.get(doc._id));
+      if (thieuQuyen) { rejected.push({ collection: name, id: doc._key, reason: thieuQuyen }); continue; }
+
+      if (LOCKED_BY_CLOSE.has(name) && await branchClosed(doc.branch)) {
+        rejected.push({ collection: name, id: doc._key, reason: 'đợt kiểm đã chốt' });
+        continue;
+      }
+
       // Chỉ ghi đè được bản ghi cùng chi nhánh. Nếu id đã thuộc chi nhánh khác,
       // bộ lọc không khớp, lệnh chèn đụng khóa trùng và bị bỏ qua bên dưới.
       const filter = { _id: doc._id };
       if (scope && BRANCH_SCOPED.has(name)) filter.branch = { $in: [scope, null] };
       // Nhân viên chỉ sửa được hàng ngoài danh sách, không đụng mã trong sổ sách.
-      if (name === 'items' && !['admin', 'manager'].includes(user?.role)) filter.adhoc = true;
+      if (name === 'items' && user && !allowed(perms, user, 'danhmuc')) filter.adhoc = true;
 
       ops.push({
         updateOne: {
@@ -106,6 +176,7 @@ export default handler(async (req, res) => {
         rejected.push({ collection: name, id: String(op?.updateOne?.filter?._id || '').split(':').slice(1).join(':'), reason: 'khác chi nhánh' });
       }
     }
+    if (name === 'lists') closedCache.clear();   // vừa chốt hoặc mở lại: đọc lại
   }
 
   // 2. Pull, lọc theo giờ MÁY CHỦ ghi nhận (_byAt), không theo giờ điện thoại.
@@ -137,5 +208,5 @@ export default handler(async (req, res) => {
     if (docs.length) out[name] = docs.map(unclean);
   }
 
-  res.status(200).json({ now, changes: out, pushed, refused, rejected, user: user || null });
+  res.status(200).json({ now, changes: out, pushed, refused, rejected, user: user || null, perms });
 });
