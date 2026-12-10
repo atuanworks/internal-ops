@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+  // iPhone tự phóng to khi bấm vào ô nhập. Khóa mức thu phóng ban đầu trên iOS
+  // (iOS vẫn cho dùng hai ngón để phóng to); Android không bị nên để nguyên.
+  if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+  }
+</script>
 <meta name="theme-color" content="#0d6c63">
 <meta name="description" content="Phần mềm quản lý nội bộ: kiểm kê tài sản, danh mục hàng hóa, báo cáo và biên bản chốt.">
 <title>Quản lý nội bộ</title>

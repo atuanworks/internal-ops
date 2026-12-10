@@ -13,6 +13,8 @@ const MODULE = {
   short: 'Tổng quan',
   icon: 'ph-chart-donut',
   order: 5,
+  // Nhân viên chỉ cần màn hình đếm; tổng quan để quản lý theo dõi tiến độ.
+  roles: ['admin', 'manager'],
   inTabBar: true,
   mount,
 };

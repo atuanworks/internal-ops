@@ -204,6 +204,8 @@ function boot() {
   registry.setAppCheck(id => auth.canUseApp(id));
   registry.setPermCheck(id => perms.can(id));
   registry.setHomeRenderer(renderHome);
+  // Nhân viên chỉ đi đếm: mở app là vào thẳng màn hình Kiểm kê.
+  registry.setLanding(() => (auth.user() && auth.role() === 'staff' && auth.canUseApp('kiemke') ? 'kiemke/kiemke' : null));
   for (const app of APPS) registry.registerApp(app);
 
   document.getElementById('btn-theme')?.addEventListener('click', cycleTheme);

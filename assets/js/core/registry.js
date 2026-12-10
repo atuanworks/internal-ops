@@ -84,6 +84,13 @@ export function render() {
   cleanup = null;
   clear(view);
 
+  // Chưa chọn màn hình nào: có màn hình mặc định (ví dụ nhân viên vào thẳng
+  // Kiểm kê) thì sang đó luôn, khỏi dừng ở Trang chủ.
+  if (!appId) {
+    const target = landing();
+    if (target) { history.replaceState(null, '', `#/${target}`); render(); return; }
+  }
+
   const app = appId ? appById(appId) : null;
 
   if (!app || !allowed(app) || !canApp(app.id)) {
@@ -131,6 +138,10 @@ export function render() {
 let homeRenderer = null;
 export function setHomeRenderer(fn) { homeRenderer = fn; }
 
+/** Màn hình mở đầu thay cho Trang chủ, ví dụ 'kiemke/kiemke'. null = Trang chủ. */
+let landing = () => null;
+export function setLanding(fn) { landing = fn; }
+
 function renderHome(view) {
   if (homeRenderer) { homeRenderer({ view, apps: listApps(), ctx: context, go }); return; }
   view.append(el('p', { class: 'muted', text: 'Chưa có chức năng nào.' }));
@@ -150,8 +161,9 @@ function paintChrome() {
 
   if (crumbEl) {
     clear(crumbEl);
-    crumbEl.hidden = !currentApp;
-    if (currentApp) {
+    // Có màn hình mở đầu riêng (nhân viên) thì không có Trang chủ để quay về.
+    crumbEl.hidden = !currentApp || Boolean(landing());
+    if (currentApp && !landing()) {
       crumbEl.append(
         el('button', { class: 'crumb-btn', type: 'button', onclick: () => home(), title: 'Về trang chủ' }, [
           el('i', { class: 'ph ph-house' }), el('span', { text: 'Trang chủ' }),
@@ -232,7 +244,7 @@ export function renderNav() {
   // Desktop rail: luôn hiện toàn bộ mục để người dùng hình dung tổng thể và chuyển nhanh 1 bấm.
   if (rail) {
     clear(rail);
-    rail.append(homeButton({ compact: false }));
+    if (!landing()) rail.append(homeButton({ compact: false }));
     for (const app of visibleApps) {
       const screens = screensOf(app);
       if (!screens.length) continue;
@@ -246,7 +258,7 @@ export function renderNav() {
   // Mobile tabbar: 4 mục chính + nút "Thêm" nếu còn màn hình/chức năng khác.
   if (tabs) {
     clear(tabs);
-    tabs.append(homeButton({ compact: true }));
+    if (!landing()) tabs.append(homeButton({ compact: true }));
     const activeApp = currentApp || visibleApps[0] || null;
     const screens = activeApp ? screensOf(activeApp) : [];
     const overflowExist = screens.length > 4 || visibleApps.length > 1;
