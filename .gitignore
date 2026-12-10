@@ -3,3 +3,9 @@ node_modules/
 .env
 .env.local
 .DS_Store
+
+# Credential files that must never reach the repo
+client_secret*.json
+*credentials*.json
+*.pem
+*.key
