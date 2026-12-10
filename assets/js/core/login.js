@@ -141,7 +141,7 @@ export function showLogin({ onDone } = {}) {
         fieldRow('Địa chỉ máy chủ', apiIn, 'Để trống nếu chỉ dùng một mình trên máy này.'),
         fieldRow('Mã nhóm', wsIn, 'Thường web tự lấy từ máy chủ. Chỉ sửa khi một máy chủ phục vụ nhiều chi nhánh.'),
         el('button', { class: 'btn btn-block', type: 'button', onclick: () => {
-          config.set({ apiBase: '' });
+          config.set({ apiBase: '', offline: true });
           hideLogin(); onDone?.();
           toast('Đang dùng chế độ một mình, dữ liệu chỉ lưu trên máy này', { ms: 5000 });
         } }, [el('i', { class: 'ph ph-hard-drives' }), 'Dùng một mình trên máy này']),

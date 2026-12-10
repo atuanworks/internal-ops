@@ -118,6 +118,7 @@ export function openSettings() {
             orgName: orgIn.value.trim() || 'Quản lý nội bộ',
             branch: branchIn.value.trim(),
             apiBase: apiIn.value.trim(),
+            offline: !apiIn.value.trim(),
             workspace: wsIn.value.trim(),
             workspaceKey: keyIn.value.trim(),
             googleClientId: gidIn.value.trim(),

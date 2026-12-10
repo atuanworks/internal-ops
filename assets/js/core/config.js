@@ -12,6 +12,8 @@ const DEFAULTS = {
   // Where the API lives. Empty = offline only (data stays on this device).
   // Example: https://quanly-api.vercel.app
   apiBase: '',
+  // true = người dùng chọn "Dùng một mình trên máy này": không tự lấy máy chủ.
+  offline: false,
   // Shared secret for the workspace. Everyone on the same key sees the same data.
   workspace: '',
   workspaceKey: '',
@@ -25,7 +27,18 @@ const DEFAULTS = {
   expireDays: 5,            // count entries older than this are dropped. 0 = keep forever
 };
 
-let state = { ...DEFAULTS, ...db.read('config', {}) };
+/**
+ * Web và API chạy chung một tên miền (Vercel, dev-server), nên khi chưa đặt
+ * địa chỉ máy chủ thì dùng luôn tên miền đang mở. Nhờ vậy người chưa đăng
+ * nhập vào thẳng màn hình đăng nhập, không rơi vào chế độ dùng một mình.
+ */
+function withDefaultApi(s) {
+  if (s.apiBase || s.offline) return s;
+  if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return s;
+  return { ...s, apiBase: location.origin };
+}
+
+let state = withDefaultApi({ ...DEFAULTS, ...db.read('config', {}) });
 if (!state.deviceId) {
   state.deviceId = uid('dev');
   db.write('config', state);
@@ -37,14 +50,15 @@ export function get(key) { return state[key]; }
 
 export function set(patch) {
   const before = state;
-  state = { ...state, ...patch };
+  if (patch.apiBase) patch = { ...patch, offline: false };
+  state = withDefaultApi({ ...state, ...patch });
   db.write('config', state);
   emit('config:changed', { before, after: { ...state }, patch });
   return { ...state };
 }
 
 export function reset() {
-  state = { ...DEFAULTS, deviceId: state.deviceId };
+  state = withDefaultApi({ ...DEFAULTS, deviceId: state.deviceId });
   db.write('config', state);
   emit('config:changed', { before: null, after: { ...state }, patch: state });
 }
