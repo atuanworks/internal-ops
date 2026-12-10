@@ -14,6 +14,13 @@ body {
   height: 100%;
 }
 
+/* Điện thoại: chạm hai lần (ví dụ bấm nhanh nút +/−) không phóng to trang nữa.
+   Vẫn cuộn và dùng hai ngón để phóng to được. Đặt cho mọi phần tử vì khung
+   cuộn bên trong (ngăn chi tiết, danh sách) không kế thừa từ html. */
+* {
+  touch-action: manipulation;
+}
+
 body {
   margin: 0;
   font-family: var(--font);
