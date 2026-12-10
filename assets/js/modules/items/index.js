@@ -387,17 +387,28 @@ function mount({ view }) {
       dupes ? `${dupes} dòng trùng mã đã được gộp lại và cộng số lượng.` : '',
       tongKet ? `Đã bỏ qua ${tongKet} dòng tổng cộng ở cuối bảng.` : '',
       assumed ? 'File không có dòng tiêu đề rõ ràng nên app hiểu cột 1 là Mã, cột 2 là Tên, cột 3 là Số lượng.' : '',
-      mode === 'replace' ? 'Danh mục cũ của chi nhánh đó sẽ bị thay. Số đã kiểm vẫn giữ nguyên theo mã.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
+      mode === 'replace' ? 'Danh mục cũ của chi nhánh đó sẽ bị thay.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
     ].filter(Boolean).join(' ');
+
+    // Thay danh mục = thường là đợt kiểm mới: mặc định xóa số đã kiểm cũ,
+    // nếu không số cũ vẫn bám theo mã và mã cũ hiện thành "ngoài danh sách".
+    const xoaCuIn = el('input', { type: 'checkbox', checked: true });
+    const xoaCuBox = mode === 'replace' ? el('label', { class: 'check-row' }, [
+      xoaCuIn,
+      el('span', {}, [
+        el('b', { text: 'Bắt đầu đợt kiểm mới: xóa số đã kiểm cũ' }),
+        el('span', { class: 'small muted', style: 'display:block', text: 'Bỏ chọn nếu chỉ cập nhật danh sách giữa chừng và muốn giữ số đã đếm.' }),
+      ]),
+    ]) : null;
 
     // Có chi nhánh và người nạp được chọn chi nhánh (admin): hỏi nạp cho chi nhánh nào.
     // Mỗi chi nhánh giữ danh sách riêng, nạp cho chi nhánh này không đụng chi nhánh khác.
     if (chiNhanh.canSwitch() && chiNhanh.list().length) {
-      const dich = await chonChiNhanh({ mode, soMa: final.length, tong: totalQty, chiTiet, macDinh: branch });
+      const dich = await chonChiNhanh({ mode, soMa: final.length, tong: totalQty, chiTiet, macDinh: branch, extra: xoaCuBox });
       if (!dich) return;
       chiNhanh.setCurrent(dich);
       if (mode === 'replace') {
-        st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel' });
+        st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel', xoaSoCu: xoaCuIn.checked });
       } else {
         for (const r of final) st.upsertItem(r);
       }
@@ -413,15 +424,16 @@ function mount({ view }) {
         dupes ? `${dupes} dòng trùng mã đã được gộp lại và cộng số lượng.` : '',
         tongKet ? `Đã bỏ qua ${tongKet} dòng tổng cộng ở cuối bảng.` : '',
         assumed ? 'File không có dòng tiêu đề rõ ràng nên app hiểu cột 1 là Mã, cột 2 là Tên, cột 3 là Số lượng.' : '',
-        mode === 'replace' ? 'Danh mục cũ sẽ bị thay. Số đã kiểm vẫn giữ nguyên theo mã.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
+        mode === 'replace' ? 'Danh mục cũ sẽ bị thay.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
       ].filter(Boolean).join(' '),
       confirmLabel: mode === 'replace' ? 'Thay danh mục' : 'Nạp thêm',
       danger: mode === 'replace',
+      extra: xoaCuBox,
     });
     if (!proceed) return;
 
     if (mode === 'replace') {
-      st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel' });
+      st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel', xoaSoCu: xoaCuIn.checked });
     } else {
       for (const r of final) st.upsertItem(r);
     }
@@ -430,7 +442,7 @@ function mount({ view }) {
   }
 
   /** Hỏi nạp danh sách cho chi nhánh nào. Trả về mã chi nhánh, hoặc null nếu hủy. */
-  function chonChiNhanh({ mode, soMa, tong, chiTiet, macDinh = null }) {
+  function chonChiNhanh({ mode, soMa, tong, chiTiet, macDinh = null, extra = null }) {
     return new Promise((resolve) => {
       let chosen = null;
       const hienTai = chiNhanh.current();
@@ -457,6 +469,7 @@ function mount({ view }) {
           chiTiet ? el('p', { class: 'small muted', text: chiTiet }) : null,
           field({ label: 'Chi nhánh nhận danh sách', control: sel }),
           ghiChu,
+          extra,
         ],
         actions: [
           { label: 'Hủy', class: 'btn-ghost' },

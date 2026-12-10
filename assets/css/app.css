@@ -3926,3 +3926,12 @@ body.inv-drawer-open { overflow: hidden; }
   /* Lấp khe 12px giữa ô tìm và tiêu đề bảng, để hàng cuộn qua không lộ ra. */
   .search-panel { box-shadow: 0 12px 0 0 var(--bg), 0 6px 14px -10px rgba(0,0,0,.25); }
 }
+
+/* Ô tích kèm lời giải thích, dùng trong hộp xác nhận. */
+.check-row {
+  display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start;
+  margin-top: 4px; padding: 12px; border-radius: var(--r-input);
+  background: var(--surface-2); border: 1px solid var(--line-soft); cursor: pointer;
+  font-size: 14px;
+}
+.check-row input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--a-600); }

@@ -67,6 +67,7 @@ export function confirm({
   confirmLabel = 'Đồng ý',
   cancelLabel = 'Hủy',
   danger = false,
+  extra = null,   // phần tử thêm vào thân hộp, ví dụ một ô tích chọn
 } = {}) {
   return new Promise(resolve => {
     let done = false;
@@ -76,6 +77,7 @@ export function confirm({
       body: [
         el('p', { text: message, style: 'font-size:15px' }),
         detail ? el('p', { class: 'muted small', text: detail }) : null,
+        extra,
       ],
       actions: [
         { label: cancelLabel, class: 'btn-ghost', onClick: () => finish(false) },

@@ -152,8 +152,19 @@ export function addAdhocItem(name, { code } = {}) {
   return rec;
 }
 
-export function replaceItems(records, { nguon = '' } = {}) {
+/**
+ * Thay danh sách hàng của chi nhánh đang chọn.
+ * xoaSoCu: bắt đầu đợt kiểm mới, xóa luôn số đã kiểm và số thanh lý của danh
+ * sách cũ. Không xóa thì số cũ vẫn bám theo mã, mã không còn trong file mới
+ * hiện thành dòng "ngoài danh sách".
+ */
+export function replaceItems(records, { nguon = '', xoaSoCu = false } = {}) {
   const cu = items.all().length;
+  const soLanCu = xoaSoCu ? counts.size : 0;
+  if (xoaSoCu) {
+    counts.removeMany(counts.all().map(c => c._id));
+    adjust.removeMany(adjust.all().map(a => a._id));
+  }
   const tong = records.reduce((s, r) => s + n(r.bookQty, 0), 0);
   const batch = uid('lo');
   const branch = chiNhanh.current();
@@ -175,7 +186,10 @@ export function replaceItems(records, { nguon = '' } = {}) {
     so: records.length,
     truoc: `${cu} mã`,
     sau: `${records.length} mã, sổ sách ${tong}`,
-    detail: nguon ? `thay toàn bộ danh mục từ ${nguon}` : 'thay toàn bộ danh mục',
+    detail: [
+      nguon ? `thay toàn bộ danh mục từ ${nguon}` : 'thay toàn bộ danh mục',
+      xoaSoCu ? `bắt đầu đợt kiểm mới, xóa ${soLanCu} lần nhập cũ` : '',
+    ].filter(Boolean).join(', '),
   });
   emit('stocktake:items-replaced', { count: records.length });
 }

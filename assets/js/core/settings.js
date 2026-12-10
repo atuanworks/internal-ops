@@ -6,6 +6,7 @@ import * as config from './config.js';
 import * as db from './db.js';
 import { syncNow, sync, collections } from './store.js';
 import { api } from './api.js';
+import * as auth from './auth.js';
 
 export function openSettings() {
   const cfg = config.all();
@@ -70,10 +71,11 @@ export function openSettings() {
   const tabs = [
     { id: 'general', label: 'Thông tin chung', icon: 'ph-user', pane: paneGeneral },
     { id: 'sync',    label: 'Đồng bộ nhóm',   icon: 'ph-cloud', pane: paneSync },
-    { id: 'data',    label: 'Sao lưu & Dữ liệu', icon: 'ph-database', pane: paneData },
-  ];
+    // Nhân viên không sao lưu, khôi phục hay xóa dữ liệu: ẩn hẳn mục này.
+    auth.user()?.role === 'staff' ? null : { id: 'data', label: 'Sao lưu & Dữ liệu', icon: 'ph-database', pane: paneData },
+  ].filter(Boolean);
 
-  const tabBar = el('div', { class: 'seg-tabs', role: 'tablist', style: 'width:100%;display:grid;grid-template-columns:repeat(3,1fr)' });
+  const tabBar = el('div', { class: 'seg-tabs', role: 'tablist', style: `width:100%;display:grid;grid-template-columns:repeat(${tabs.length},1fr)` });
   const tabBtns = tabs.map((t, idx) => {
     const btn = el('button', {
       class: 'seg-tab', type: 'button', role: 'tab',
@@ -93,7 +95,7 @@ export function openSettings() {
   modal({
     title: 'Cài đặt',
     size: 'min(620px, calc(100vw - 24px))',
-    body: [tabBar, paneGeneral, paneSync, paneData],
+    body: [tabBar, ...tabs.map(t => t.pane)],
     actions: [
       { label: 'Đóng', class: 'btn-ghost' },
       {
