@@ -1,23 +1,23 @@
-// Biên bản chốt: sổ sách / thực tế / hư hủy / thanh lý / mất / dư, chỗ ký, xuất Excel.
+// Biên bản chốt: công thức đối chiếu trực quan, xem theo mã hoặc gộp theo tên, chỗ ký, xuất Excel.
 
-import { el, clear, fmt, fmtSigned, fmtDate, fmtDateTime, n, STATUS } from '../../core/util.js';
-import { panel, empty, toast, pills, confirm } from '../../core/ui.js';
-import * as excel from '../../core/excel.js';
-import * as st from '../../domain/stocktake.js';
-import { ghi } from '../../domain/activity.js';
-import * as nk from '../../domain/activity.js';
-import * as config from '../../core/config.js';
 import { on } from '../../core/bus.js';
+import * as config from '../../core/config.js';
+import * as excel from '../../core/excel.js';
 import { go } from '../../core/registry.js';
+import { empty, pills, toast } from '../../core/ui.js';
+import { clear, debounce, el, fmt, fmtDate, fmtDateTime, fmtSigned, matchesAll, STATUS } from '../../core/util.js';
+import * as nk from '../../domain/activity.js';
+import { ghi } from '../../domain/activity.js';
+import * as st from '../../domain/stocktake.js';
 
 const FILTERS = [
-  { value: 'all',   label: 'Tất cả' },
-  { value: 'diff',  label: 'Có lệch' },
-  { value: 'low',   label: 'Thiếu' },
-  { value: 'over',  label: 'Thừa' },
-  { value: 'none',  label: 'Chưa kiểm' },
-  { value: 'dmg',   label: 'Có hư hủy' },
-  { value: 'note',  label: 'Có ghi chú' },
+  { value: 'all', label: 'Tất cả' },
+  { value: 'diff', label: 'Có lệch' },
+  { value: 'low', label: 'Thiếu' },
+  { value: 'over', label: 'Thừa' },
+  { value: 'none', label: 'Chưa kiểm' },
+  { value: 'dmg', label: 'Có hư hủy' },
+  { value: 'note', label: 'Có ghi chú' },
 ];
 
 const MODULE = {
@@ -32,51 +32,91 @@ const MODULE = {
 
 function mount({ view }) {
   let filter = 'all';
+  let viewMode = 'code'; // code | name
+  let query = '';
   const tableHost = el('div', {});
   const headHost = el('div', { class: 'stack' });
+  const filterWrap = el('div', { class: 'stack no-print', style: 'gap:10px' });
 
-  view.append(headHost, el('section', { class: 'panel' }, [
-    el('div', { class: 'panel-head' }, [
-      el('h2', { text: 'Bảng chốt theo mã' }),
-      el('div', { class: 'row row-end no-print' }, [
-        el('button', { class: 'btn btn-primary', type: 'button', onclick: exportWorkbook },
-          [el('i', { class: 'ph ph-file-xls' }), 'Xuất Excel']),
-        el('button', { class: 'btn', type: 'button', onclick: () => print() },
-          [el('i', { class: 'ph ph-printer' }), 'In']),
+  const searchIn = el('input', {
+    class: 'input', type: 'search', placeholder: 'Tìm nhanh mã hoặc tên trong biên bản...',
+    'aria-label': 'Tìm trong biên bản chốt', autocomplete: 'off',
+  });
+  const onType = debounce(() => { query = searchIn.value.trim(); paintTable(); }, 140);
+  searchIn.addEventListener('input', onType);
+
+  const tabByCode = el('button', { class: 'seg-tab', type: 'button', role: 'tab', 'aria-selected': 'true' }, ['Theo từng mã']);
+  const tabByName = el('button', { class: 'seg-tab', type: 'button', role: 'tab', 'aria-selected': 'false' }, ['Gộp theo tên']);
+  const setViewMode = (mode) => {
+    viewMode = mode;
+    tabByCode.setAttribute('aria-selected', mode === 'code' ? 'true' : 'false');
+    tabByName.setAttribute('aria-selected', mode === 'name' ? 'true' : 'false');
+    filterWrap.hidden = mode !== 'code';
+    paintTable();
+  };
+  tabByCode.onclick = () => setViewMode('code');
+  tabByName.onclick = () => setViewMode('name');
+
+  const filterHost = el('div', {});
+  filterWrap.append(
+    el('div', { class: 'filter-row' }, [
+      el('div', { class: 'search-wrap' }, [
+        el('i', { class: 'ph ph-magnifying-glass' }),
+        searchIn,
       ]),
     ]),
-    el('div', { class: 'panel-body no-print', style: 'padding-bottom:0' }, [
-      pills(FILTERS, { value: filter, onChange: v => { filter = v; paintTable(); } }),
+    filterHost,
+  );
+
+  view.append(
+    headHost,
+    el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [
+        el('div', { class: 'row', style: 'flex:1;min-width:0;gap:12px' }, [
+          el('h2', { text: 'Bảng đối chiếu chốt sổ', style: 'flex:none' }),
+          el('div', { class: 'seg-tabs no-print', role: 'tablist' }, [tabByCode, tabByName]),
+        ]),
+        el('div', { class: 'row row-end no-print' }, [
+          el('button', { class: 'btn btn-primary', type: 'button', onclick: exportWorkbook },
+            [el('i', { class: 'ph ph-file-xls' }), 'Xuất Excel']),
+          el('button', { class: 'btn', type: 'button', onclick: () => print() },
+            [el('i', { class: 'ph ph-printer' }), 'In']),
+        ]),
+      ]),
+      el('div', { class: 'panel-body no-print', style: 'border-bottom:1px solid var(--line-soft);padding:12px 16px' }, [filterWrap]),
+      el('div', { class: 'panel-body flush' }, [tableHost]),
+      signatureBlock(),
     ]),
-    el('div', { class: 'panel-body flush' }, [tableHost]),
-    signatureBlock(),
-  ]));
+  );
 
   function rowsFiltered(rows) {
+    let list = rows;
     switch (filter) {
-      case 'diff': return rows.filter(r => r.counted > 0 && r.diff !== 0);
-      case 'low':  return rows.filter(r => r.status === 'low');
-      case 'over': return rows.filter(r => r.status === 'over' || r.status === 'adhoc');
-      case 'none': return rows.filter(r => r.status === 'none');
-      case 'dmg':  return rows.filter(r => r.damaged > 0);
-      case 'note': return rows.filter(r => r.note);
-      default:     return rows;
+      case 'diff': list = rows.filter(r => r.counted > 0 && r.diff !== 0); break;
+      case 'low': list = rows.filter(r => r.status === 'low'); break;
+      case 'over': list = rows.filter(r => r.status === 'over' || r.status === 'adhoc'); break;
+      case 'none': list = rows.filter(r => r.status === 'none'); break;
+      case 'dmg': list = rows.filter(r => r.damaged > 0); break;
+      case 'note': list = rows.filter(r => r.note); break;
     }
+    if (query) list = list.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, query));
+    return list;
   }
 
   function paintHead() {
     clear(headHost);
     const t = st.totals();
     headHost.append(
-      el('div', { class: 'metrics' }, [
-        tile('Sổ sách', fmt(t.book)),
-        tile('Thực tế đếm', fmt(t.counted), t.diff === 0 ? 'Khớp' : fmtSigned(t.diff),
-          t.diff === 0 ? 'ok' : t.diff > 0 ? 'over' : 'low'),
-        tile('Hư hủy', fmt(t.damaged)),
-        tile('Thanh lý', fmt(t.disposal)),
-        tile('Mất', fmt(t.lost), 'Chỉ tính trên mã đã kiểm', t.lost ? 'low' : null),
-        tile('Dư', fmt(t.surplus), 'Đếm nhiều hơn sổ sách', t.surplus ? 'over' : null),
-        tile('Chưa kiểm', fmt(t.pending), `${fmt(t.none)} mã chưa ai đếm`),
+      el('section', { class: 'formula-strip' }, [
+        fBox('Sổ sách', fmt(t.book), 'Tổng danh mục'),
+        el('div', { class: 'formula-op', text: '−' }),
+        fBox('Thanh lý', fmt(t.disposal), 'Nhập ở bảng dưới'),
+        el('div', { class: 'formula-op', text: '−' }),
+        fBox('Thực tế đếm', fmt(t.counted), `Trong đó ${fmt(t.damaged)} hư`, 'accent'),
+        el('div', { class: 'formula-op', text: '=' }),
+        fBox('Mất', fmt(t.lost), 'Trên mã đã kiểm', t.lost ? 'low' : ''),
+        fBox('Dư', fmt(t.surplus), 'Đếm vượt sổ sách', t.surplus ? 'over' : ''),
+        fBox('Chưa kiểm', fmt(t.pending), `${fmt(t.none)} mã chưa đếm`),
       ]),
     );
   }
@@ -84,6 +124,23 @@ function mount({ view }) {
   function paintTable() {
     clear(tableHost);
     const all = st.summary();
+
+    clear(filterHost);
+    filterHost.append(pills(
+      FILTERS.map(f => ({
+        value: f.value,
+        label: f.label,
+        count: f.value === 'all' ? all.length
+          : f.value === 'diff' ? all.filter(r => r.counted > 0 && r.diff !== 0).length
+            : f.value === 'low' ? all.filter(r => r.status === 'low').length
+              : f.value === 'over' ? all.filter(r => r.status === 'over' || r.status === 'adhoc').length
+                : f.value === 'none' ? all.filter(r => r.status === 'none').length
+                  : f.value === 'dmg' ? all.filter(r => r.damaged > 0).length
+                    : all.filter(r => r.note).length,
+      })),
+      { value: filter, onChange: v => { filter = v; paintTable(); } },
+    ));
+
     if (!all.length) {
       tableHost.append(empty({
         icon: 'ph-seal-question',
@@ -93,69 +150,138 @@ function mount({ view }) {
       }));
       return;
     }
-    const rows = rowsFiltered(all);
-    if (!rows.length) {
-      tableHost.append(empty({ icon: 'ph-funnel', title: 'Không có mã nào trong bộ lọc này' }));
+
+    if (viewMode === 'name') {
+      paintByNameTable(all);
       return;
     }
 
-    const body = el('tbody', {}, rows.map(r => {
-      const disposalIn = el('input', {
-        class: 'input input-num', type: 'number', inputmode: 'numeric',
-        value: r.disposal ? String(r.disposal) : '',
-        placeholder: '0', style: 'min-height:34px;max-width:78px',
-        'aria-label': `Thanh lý của ${r.name}`,
+    const rows = rowsFiltered(all);
+    if (!rows.length) {
+      tableHost.append(empty({ icon: 'ph-funnel', title: 'Không có mã nào khớp bộ lọc' }));
+      return;
+    }
+
+    const makeDisposalInput = (r) => {
+      // Khóa chỉnh sửa thanh lý để đảm bảo tính nhất quán dữ liệu
+      return el('span', {
+        class: 'num',
+        style: 'min-height:34px;display:inline-flex;align-items:center',
+        title: 'Dữ liệu chốt không được chỉnh sửa',
+        text: r.disposal ? fmt(r.disposal) : '–',
       });
-      disposalIn.addEventListener('change', () => {
-        st.setDisposal(r.code, n(disposalIn.value, 0));
-        paintHead(); paintTable();
-      });
-      return el('tr', {}, [
-        el('td', { class: 'code', text: r.code }),
-        el('td', {}, [
-          el('div', { class: 'cell-title', text: r.name }),
-          r.location ? el('div', { class: 'cell-sub', text: r.location }) : null,
-        ]),
-        el('td', { class: 'n num', text: fmt(r.bookQty) }),
-        el('td', { class: 'n num', text: r.counted ? fmt(r.counted) : '–' }),
-        el('td', { class: 'n num', text: r.damaged ? fmt(r.damaged) : '' }),
-        el('td', { class: 'n no-print' }, [disposalIn]),
-        el('td', { class: 'n num', style: r.lost ? 'color:var(--low-fg);font-weight:650' : '', text: r.lost ? fmt(r.lost) : '' }),
-        el('td', { class: 'n num', style: r.surplus ? 'color:var(--over-fg);font-weight:650' : '', text: r.surplus ? fmt(r.surplus) : '' }),
-        el('td', {}, [el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label })]),
-        el('td', { class: 'small muted', text: r.note || '' }),
-      ]);
-    }));
+    };
+
+    const body = el('tbody', {}, rows.map(r => el('tr', {}, [
+      el('td', { class: 'code', text: r.code }),
+      el('td', {}, [
+        el('div', { class: 'cell-title', text: r.name }),
+        r.location ? el('div', { class: 'cell-sub', text: r.location }) : null,
+      ]),
+      el('td', { class: 'n num', text: fmt(r.bookQty) }),
+      el('td', { class: 'n num', text: r.counted ? fmt(r.counted) : '–' }),
+      el('td', { class: 'n num', text: r.damaged ? fmt(r.damaged) : '' }),
+      el('td', { class: 'n no-print' }, [makeDisposalInput(r)]),
+      el('td', { class: 'n num', style: r.lost ? 'color:var(--low-fg);font-weight:650' : '', text: r.lost ? fmt(r.lost) : '' }),
+      el('td', { class: 'n num', style: r.surplus ? 'color:var(--over-fg);font-weight:650' : '', text: r.surplus ? fmt(r.surplus) : '' }),
+      el('td', {}, [el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label })]),
+      el('td', { class: 'small muted', text: r.note || '' }),
+    ])));
 
     const sum = (fn) => rows.reduce((s, r) => s + fn(r), 0);
 
-    tableHost.append(el('div', { class: 'table-scroll', style: 'max-height:60vh;overflow-y:auto' }, [
-      el('table', { class: 'grid' }, [
-        el('thead', {}, [el('tr', {}, [
-          el('th', { text: 'Mã' }),
-          el('th', { text: 'Tên hàng' }),
-          el('th', { class: 'n', text: 'Sổ sách' }),
-          el('th', { class: 'n', text: 'Thực tế' }),
-          el('th', { class: 'n', text: 'Hư hủy' }),
-          el('th', { class: 'n no-print', text: 'Thanh lý' }),
-          el('th', { class: 'n', text: 'Mất' }),
-          el('th', { class: 'n', text: 'Dư' }),
-          el('th', { text: 'Trạng thái' }),
-          el('th', { text: 'Ghi chú' }),
-        ])]),
-        body,
-        el('tfoot', {}, [el('tr', {}, [
-          el('td', { colspan: '2', text: `Tổng cộng ${fmt(rows.length)} mã` }),
-          el('td', { class: 'n num', text: fmt(sum(r => r.bookQty)) }),
-          el('td', { class: 'n num', text: fmt(sum(r => r.counted)) }),
-          el('td', { class: 'n num', text: fmt(sum(r => r.damaged)) }),
-          el('td', { class: 'n num no-print', text: fmt(sum(r => r.disposal)) }),
-          el('td', { class: 'n num', text: fmt(sum(r => r.lost)) }),
-          el('td', { class: 'n num', text: fmt(sum(r => r.surplus)) }),
-          el('td', { colspan: '2', text: '' }),
-        ])]),
+    const mobileList = el('div', { class: 'mobile-list' }, rows.map(r => el('div', { class: 'm-row' }, [
+      el('div', { class: 'm-row-top' }, [
+        el('div', { style: 'min-width:0;flex:1' }, [
+          el('div', { class: 'cell-title', text: r.name }),
+          el('div', { class: 'row', style: 'gap:6px;margin-top:3px' }, [
+            el('span', { class: 'mono small muted', text: r.code }),
+            el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label }),
+          ]),
+        ]),
+        el('div', { class: 'row no-print', style: 'gap:6px' }, [
+          el('span', { class: 'small muted', text: 'TL:' }),
+          makeDisposalInput(r),
+        ]),
       ]),
-    ]));
+      el('div', { class: 'm-row-nums' }, [
+        el('span', {}, ['Sổ: ', el('b', { text: fmt(r.bookQty) })]),
+        el('span', {}, ['Đếm: ', el('b', { text: r.counted ? fmt(r.counted) : '–' })]),
+        r.damaged ? el('span', {}, ['Hư: ', el('b', { text: fmt(r.damaged) })]) : null,
+        r.lost ? el('span', { style: 'color:var(--low-fg);font-weight:650', text: `Mất: ${fmt(r.lost)}` }) : null,
+        r.surplus ? el('span', { style: 'color:var(--over-fg);font-weight:650', text: `Dư: ${fmt(r.surplus)}` }) : null,
+      ]),
+      r.note ? el('div', { class: 'small muted', text: `Ghi chú: ${r.note}` }) : null,
+    ])));
+
+    tableHost.append(
+      el('div', { class: 'table-scroll desktop-table', style: 'max-height:60vh;overflow-y:auto' }, [
+        el('table', { class: 'grid' }, [
+          el('thead', {}, [el('tr', {}, [
+            el('th', { text: 'Mã' }),
+            el('th', { text: 'Tên hàng' }),
+            el('th', { class: 'n', text: 'Sổ sách' }),
+            el('th', { class: 'n', text: 'Thực tế' }),
+            el('th', { class: 'n', text: 'Hư hủy' }),
+            el('th', { class: 'n no-print', text: 'Thanh lý' }),
+            el('th', { class: 'n', text: 'Mất' }),
+            el('th', { class: 'n', text: 'Dư' }),
+            el('th', { text: 'Trạng thái' }),
+            el('th', { text: 'Ghi chú' }),
+          ])]),
+          body,
+          el('tfoot', {}, [el('tr', {}, [
+            el('td', { colspan: '2', text: `Tổng cộng ${fmt(rows.length)} mã` }),
+            el('td', { class: 'n num', text: fmt(sum(r => r.bookQty)) }),
+            el('td', { class: 'n num', text: fmt(sum(r => r.counted)) }),
+            el('td', { class: 'n num', text: fmt(sum(r => r.damaged)) }),
+            el('td', { class: 'n num no-print', text: fmt(sum(r => r.disposal)) }),
+            el('td', { class: 'n num', text: fmt(sum(r => r.lost)) }),
+            el('td', { class: 'n num', text: fmt(sum(r => r.surplus)) }),
+            el('td', { colspan: '2', text: '' }),
+          ])]),
+        ]),
+      ]),
+      mobileList,
+    );
+  }
+
+  function paintByNameTable(all) {
+    const groups = st.byName(all);
+    tableHost.append(
+      el('div', { class: 'table-scroll', style: 'max-height:60vh;overflow-y:auto' }, [
+        el('table', { class: 'grid' }, [
+          el('thead', {}, [el('tr', {}, [
+            el('th', { text: 'Tên hàng' }),
+            el('th', { class: 'n', text: 'Số mã' }),
+            el('th', { class: 'n', text: 'Sổ sách' }),
+            el('th', { class: 'n', text: 'Thực tế' }),
+            el('th', { class: 'n', text: 'Hư hủy' }),
+            el('th', { class: 'n', text: 'Lệch' }),
+            el('th', { text: 'Nhận xét' }),
+          ])]),
+          el('tbody', {}, groups.map(g => el('tr', {}, [
+            el('td', {}, [
+              el('div', { class: 'cell-title', text: g.name }),
+              el('div', { class: 'cell-sub mono', text: g.codes.join(', ') }),
+            ]),
+            el('td', { class: 'n num', text: fmt(g.codeCount) }),
+            el('td', { class: 'n num', text: fmt(g.bookQty) }),
+            el('td', { class: 'n num', text: fmt(g.counted) }),
+            el('td', { class: 'n num', text: g.damaged ? fmt(g.damaged) : '' }),
+            el('td', { class: 'n num', style: g.diff ? `color:${STATUS[g.diff > 0 ? 'over' : 'low'].color};font-weight:650` : '', text: g.diff === 0 ? '0' : fmtSigned(g.diff) }),
+            el('td', {}, [
+              g.mismatchByCode
+                ? el('span', { class: 'chip chip-over', text: 'Khớp theo tên, lệch theo mã' })
+                : el('span', {
+                  class: `chip ${STATUS[g.diff === 0 ? 'ok' : g.diff > 0 ? 'over' : 'low'].chip}`,
+                  text: g.diff === 0 ? 'Khớp' : g.diff > 0 ? 'Thừa' : 'Thiếu'
+                }),
+            ]),
+          ]))),
+        ]),
+      ]),
+    );
   }
 
   function signatureBlock() {
@@ -190,7 +316,6 @@ function mount({ view }) {
     const stamp = new Date().toISOString().slice(0, 10);
     const title = `Kiem_ke_${(cfg.branch || 'chi-nhanh').replace(/[^\p{L}\p{N}]+/gu, '-')}_${stamp}.xlsx`;
 
-    // Sheet 1: Tổng hợp (định dạng này là nguồn để dán vào file gộp nhiều người)
     const summarySheet = {
       name: 'Tổng hợp',
       freeze: 'A2',
@@ -206,7 +331,6 @@ function mount({ view }) {
       ],
     };
 
-    // Sheet 2: Theo tên (pivot the manager asked for: same name, different codes)
     const groups = st.byName(rows);
     const nameSheet = {
       name: 'Theo tên',
@@ -221,7 +345,6 @@ function mount({ view }) {
       ],
     };
 
-    // Sheet 3: Chi tiết nhập (audit trail)
     const entries = st.counts.all().sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const detailSheet = {
       name: 'Chi tiết nhập',
@@ -237,7 +360,6 @@ function mount({ view }) {
       ],
     };
 
-    // Sheet 4: Biên bản chốt, dạng in được
     const closing = {
       name: 'Biên bản chốt',
       cols: [22, 40, 10, 10, 10, 10, 10, 10],
@@ -256,7 +378,6 @@ function mount({ view }) {
       ],
     };
 
-    // Sheet 5: Nhật ký - ai làm gì lúc nào, để đối chiếu khi có tranh cãi.
     const nhatKy = nk.ganDay({ limit: 5000 });
     const logSheet = {
       name: 'Nhật ký',
@@ -288,14 +409,14 @@ function mount({ view }) {
   paintHead();
   paintTable();
   const off = on('store:changed', () => { paintHead(); paintTable(); });
-  return () => off();
+  return () => { off(); onType.cancel?.(); };
 }
 
-function tile(label, value, sub, tone) {
-  return el('div', { class: 'metric' }, [
-    el('div', { class: 'metric-label', text: label }),
-    el('div', { class: `metric-value${tone ? ' ' + tone : ''}`, text: value }),
-    sub ? el('div', { class: 'metric-sub', text: sub }) : null,
+function fBox(label, value, sub, tone = '') {
+  return el('div', { class: `formula-box${tone ? ' ' + tone : ''}` }, [
+    el('div', { class: 'inv-stat-label', text: label }),
+    el('div', { class: 'inv-stat-val', style: tone === 'low' ? 'color:var(--low-fg)' : tone === 'over' ? 'color:var(--over-fg)' : '', text: value }),
+    sub ? el('div', { class: 'inv-stat-sub', text: sub }) : null,
   ]);
 }
 

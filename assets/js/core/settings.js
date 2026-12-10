@@ -1,4 +1,4 @@
-// Settings dialog: identity, shared mode, backup, retention.
+// Settings dialog: organized into clear tabs (Chung, Đồng bộ, Dữ liệu).
 
 import { el, fmt, fmtDateTime, download, n } from './util.js';
 import { modal, field, toast, confirm } from './ui.js';
@@ -41,49 +41,73 @@ export function openSettings() {
 
   const counts = collections().map(c => `${c.name}: ${fmt(c.size)}`).join(' · ') || 'chưa có dữ liệu';
 
+  const paneGeneral = el('div', { class: 'stack' }, [
+    field({ label: 'Tên người kiểm', control: nameIn, hint: 'Tên này được ghi vào từng lần nhập (khi chưa đăng nhập tài khoản) để biết ai đếm mã nào.' }),
+    el('div', { class: 'grid-2' }, [
+      field({ label: 'Tên đơn vị', control: orgIn }),
+      field({ label: 'Chi nhánh', control: branchIn }),
+    ]),
+  ]);
+
+  const paneSync = el('div', { class: 'stack', hidden: true }, [
+    el('p', { class: 'small muted', style: 'margin:0', text: 'Điền địa chỉ máy chủ và mã nhóm để nhiều thiết bị dùng chung số liệu. Bỏ trống nếu chỉ dùng trên máy này.' }),
+    field({ label: 'Địa chỉ máy chủ', control: apiIn, hint: 'Ví dụ: https://quanly-api.vercel.app' }),
+    el('div', { class: 'grid-2' }, [
+      field({ label: 'Mã nhóm', control: wsIn, hint: 'Cùng mã nhóm thì thấy chung dữ liệu.' }),
+      field({ label: 'Khóa bí mật (dự phòng)', control: keyIn, hint: 'Chỉ dùng khi máy chủ bật ALLOW_KEY_AUTH.' }),
+    ]),
+    field({ label: 'Google Client ID', control: gidIn, hint: 'Thường web tự lấy từ máy chủ. Chỉ điền khi cần thử riêng trên máy.' }),
+    el('div', { class: 'row' }, [
+      testBtn,
+      el('label', { class: 'row', style: 'gap:7px;font-size:14px;cursor:pointer' }, [autoIn, 'Tự đồng bộ']),
+    ]),
+    testOut,
+    el('p', { class: 'small muted', text: sync.lastAt ? `Đồng bộ gần nhất: ${fmtDateTime(sync.lastAt)}` : 'Chưa đồng bộ lần nào.' }),
+  ]);
+
+  const paneData = el('div', { class: 'stack', hidden: true }, [
+    el('p', { class: 'small muted', style: 'margin:0', text: `Dữ liệu hiện có: ${counts} (khoảng ${Math.round(db.usage() / 1024)} KB).` }),
+    field({
+      label: 'Tự xóa số liệu kiểm kê sau (ngày)', control: daysIn,
+      hint: 'Đặt 0 nếu không muốn tự xóa. Danh mục hàng hóa luôn được giữ lại.',
+    }),
+    el('div', { class: 'row' }, [
+      el('button', { class: 'btn', type: 'button', onclick: backup },
+        [el('i', { class: 'ph ph-download-simple' }), 'Tải bản sao lưu']),
+      el('button', { class: 'btn', type: 'button', onclick: restore },
+        [el('i', { class: 'ph ph-upload-simple' }), 'Khôi phục từ file']),
+      el('button', { class: 'btn btn-danger', type: 'button', onclick: wipe },
+        [el('i', { class: 'ph ph-trash' }), 'Xóa hết dữ liệu máy này']),
+    ]),
+  ]);
+
+  const tabs = [
+    { id: 'general', label: 'Thông tin chung', icon: 'ph-user', pane: paneGeneral },
+    { id: 'sync',    label: 'Đồng bộ nhóm',   icon: 'ph-cloud', pane: paneSync },
+    { id: 'data',    label: 'Sao lưu & Dữ liệu', icon: 'ph-database', pane: paneData },
+  ];
+
+  const tabBar = el('div', { class: 'seg-tabs', role: 'tablist', style: 'width:100%;display:grid;grid-template-columns:repeat(3,1fr)' });
+  const tabBtns = tabs.map((t, idx) => {
+    const btn = el('button', {
+      class: 'seg-tab', type: 'button', role: 'tab',
+      'aria-selected': idx === 0 ? 'true' : 'false',
+      style: 'justify-content:center',
+      onclick: () => {
+        tabs.forEach((x, j) => {
+          x.pane.hidden = j !== idx;
+          tabBtns[j].setAttribute('aria-selected', j === idx ? 'true' : 'false');
+        });
+      },
+    }, [el('i', { class: `ph ${t.icon}` }), t.label]);
+    tabBar.append(btn);
+    return btn;
+  });
+
   modal({
     title: 'Cài đặt',
     size: 'min(620px, calc(100vw - 24px))',
-    body: [
-      el('h3', { text: 'Người dùng' }),
-      field({ label: 'Tên người kiểm', control: nameIn, hint: 'Tên này được ghi vào từng lần nhập, để biết ai đếm mã nào.' }),
-      el('div', { class: 'grid-2' }, [
-        field({ label: 'Tên đơn vị', control: orgIn }),
-        field({ label: 'Chi nhánh', control: branchIn }),
-      ]),
-
-      el('hr', { class: 'divider' }),
-      el('h3', { text: 'Dùng chung nhiều người' }),
-      el('p', { class: 'small muted', text: 'Để nhiều người cùng thấy một số liệu thì cần cả ba ô dưới. Bỏ trống thì dữ liệu chỉ nằm trên máy này.' }),
-      field({ label: 'Địa chỉ máy chủ', control: apiIn, hint: 'Địa chỉ API đã triển khai, ví dụ https://quanly-api.vercel.app' }),
-      el('div', { class: 'grid-2' }, [
-        field({ label: 'Mã nhóm', control: wsIn, hint: 'Cùng mã nhóm thì cùng dữ liệu.' }),
-        field({ label: 'Khóa bí mật (dự phòng)', control: keyIn, hint: 'Chỉ dùng khi máy chủ bật ALLOW_KEY_AUTH. Có tài khoản rồi thì để trống.' }),
-      ]),
-      field({ label: 'Google Client ID', control: gidIn, hint: 'Thường không cần điền: web tự lấy từ máy chủ nếu đã đặt GOOGLE_CLIENT_ID. Điền ở đây khi muốn thử nhanh trên một máy.' }),
-      el('div', { class: 'row' }, [
-        testBtn,
-        el('label', { class: 'row', style: 'gap:7px;font-size:14px' }, [autoIn, 'Tự đồng bộ']),
-      ]),
-      testOut,
-      el('p', { class: 'small muted', text: sync.lastAt ? `Đồng bộ gần nhất: ${fmtDateTime(sync.lastAt)}` : 'Chưa đồng bộ lần nào.' }),
-
-      el('hr', { class: 'divider' }),
-      el('h3', { text: 'Dữ liệu trên máy này' }),
-      el('p', { class: 'small muted', text: `${counts}. Dung lượng khoảng ${Math.round(db.usage() / 1024)} KB.` }),
-      field({
-        label: 'Tự xóa số liệu kiểm kê sau (ngày)', control: daysIn,
-        hint: 'Đặt 0 nếu không muốn tự xóa. Danh mục hàng luôn được giữ.',
-      }),
-      el('div', { class: 'row' }, [
-        el('button', { class: 'btn', type: 'button', onclick: backup },
-          [el('i', { class: 'ph ph-download-simple' }), 'Tải bản sao lưu']),
-        el('button', { class: 'btn', type: 'button', onclick: restore },
-          [el('i', { class: 'ph ph-upload-simple' }), 'Khôi phục từ file']),
-        el('button', { class: 'btn btn-danger', type: 'button', onclick: wipe },
-          [el('i', { class: 'ph ph-trash' }), 'Xóa hết dữ liệu máy này']),
-      ]),
-    ],
+    body: [tabBar, paneGeneral, paneSync, paneData],
     actions: [
       { label: 'Đóng', class: 'btn-ghost' },
       {

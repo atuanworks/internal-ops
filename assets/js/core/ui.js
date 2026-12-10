@@ -186,3 +186,63 @@ export function pills(options, { value, onChange, multi = false } = {}) {
 }
 
 export { el, clear };
+
+/* ---------- Ảnh đại diện ---------- */
+
+// Màu nền cho chữ cái đầu. Chọn theo tên nên cùng một người luôn ra một màu,
+// kể cả trên máy khác. Đều là màu đậm, chữ trắng đặt lên đọc vẫn rõ.
+const AVATAR_MAU = ['#0f6f66', '#2f6fb5', '#6b4a9e', '#9c5221', '#1a6b33', '#9c2a46', '#415a75'];
+
+function chuCaiDau(ten) {
+  const tu = String(ten || '').trim().split(/\s+/).filter(Boolean);
+  if (!tu.length) return '?';
+  // Tên Việt: chữ cuối là tên gọi, lấy nó trước cho dễ nhận ra.
+  if (tu.length === 1) return tu[0][0].toUpperCase();
+  return (tu[tu.length - 1][0] + tu[0][0]).toUpperCase();
+}
+
+function mauTheoTen(ten) {
+  let h = 0;
+  for (const c of String(ten || '')) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return AVATAR_MAU[h % AVATAR_MAU.length];
+}
+
+/**
+ * Ảnh đại diện của một người.
+ *
+ *   avatar({ name: 'Chị Loan', picture: 'https://...' }, { size: 28 })
+ *
+ * Có ảnh Google thì hiện ảnh; ảnh hỏng hoặc không có thì về chữ cái đầu.
+ * `referrerpolicy` để Google không nhận được địa chỉ trang nội bộ.
+ */
+export function avatar(user, { size = 28, title = '' } = {}) {
+  const ten = user?.name || user?.by || user?.username || '';
+  const host = el('span', {
+    class: 'avatar',
+    style: `--av-size:${size}px;--av-bg:${mauTheoTen(ten)}`,
+    title: title || ten,
+    'aria-hidden': 'true',
+  }, [el('span', { class: 'avatar-chu', text: chuCaiDau(ten) })]);
+
+  const src = user?.picture;
+  if (src) {
+    const img = el('img', {
+      class: 'avatar-anh', src, alt: '', loading: 'lazy',
+      referrerpolicy: 'no-referrer', decoding: 'async',
+    });
+    img.addEventListener('error', () => img.remove());
+    host.append(img);
+  }
+  return host;
+}
+
+/** Ảnh đại diện kèm tên, dùng trong danh sách. */
+export function avatarName(user, { size = 24, sub = '' } = {}) {
+  return el('span', { class: 'avatar-row' }, [
+    avatar(user, { size }),
+    el('span', { class: 'avatar-text' }, [
+      el('span', { class: 'avatar-ten', text: user?.name || user?.by || '—' }),
+      sub ? el('span', { class: 'avatar-sub', text: sub }) : null,
+    ]),
+  ]);
+}

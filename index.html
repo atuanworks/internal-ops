@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f6f66">
+<meta name="theme-color" content="#0d6c63">
 <meta name="description" content="Phần mềm quản lý nội bộ: kiểm kê tài sản, danh mục hàng hóa, báo cáo và biên bản chốt.">
 <title>Quản lý nội bộ</title>
 
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f6f66'/%3E%3Cpath d='M9 16.5l4.2 4.2L23 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6c63'/%3E%3Cpath d='M9 16.5l4.2 4.2L23 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Quản lý">
@@ -30,34 +30,45 @@
         <span id="org-sub">Chi nhánh</span>
       </span>
     </div>
-    <div class="rail-section" id="rail-section" hidden></div>
     <nav class="nav" id="nav-rail" aria-label="Chức năng"></nav>
     <div class="rail-foot">
-      <div class="sync" id="sync-rail" data-state="local" title="Trạng thái dữ liệu">
-        <i class="ph ph-hard-drives"></i><span>Lưu trên máy</span>
-      </div>
-      <button class="btn btn-ghost btn-sm" id="btn-settings-rail">
-        <i class="ph ph-gear-six"></i> Cài đặt
+      <button class="rail-user" id="rail-user" type="button" hidden>
+        <span class="rail-user-av" id="rail-user-av"></span>
+        <span class="rail-user-text">
+          <span class="rail-user-name" id="rail-user-name"></span>
+          <span class="rail-user-role" id="rail-user-role"></span>
+        </span>
+        <i class="ph ph-caret-up" aria-hidden="true"></i>
       </button>
+      <div class="rail-foot-actions">
+        <button class="sync" id="sync-rail" type="button" data-state="local" title="Trạng thái đồng bộ">
+          <i class="ph ph-hard-drives"></i><span>Lưu trên máy</span>
+        </button>
+        <button class="btn btn-icon btn-ghost" id="btn-settings-rail" type="button" title="Cài đặt" aria-label="Cài đặt">
+          <i class="ph ph-gear-six"></i>
+        </button>
+      </div>
     </div>
   </aside>
 
   <!-- Main -->
   <div class="main">
     <header class="topbar">
-      <nav class="crumb" id="crumb" aria-label="Đường dẫn" hidden></nav>
-      <h1 id="view-title">Trang chủ</h1>
+      <div class="topbar-title-group">
+        <nav class="crumb" id="crumb" aria-label="Đường dẫn" hidden></nav>
+        <h1 id="view-title">Trang chủ</h1>
+      </div>
       <div class="topbar-actions">
-        <div class="sync no-print" id="sync-top" data-state="local">
-          <i class="ph ph-hard-drives"></i><span class="sync-text">Lưu trên máy</span>
-        </div>
-        <button class="btn btn-icon btn-ghost no-print" id="btn-theme" title="Đổi nền sáng / tối" aria-label="Đổi nền sáng / tối">
+        <button class="sync no-print mobile-only" id="sync-top" type="button" data-state="local">
+          <i class="ph ph-hard-drives"></i><span class="sync-text">Lưu máy</span>
+        </button>
+        <button class="btn btn-icon btn-ghost no-print" id="btn-theme" type="button" title="Đổi nền sáng / tối" aria-label="Đổi nền sáng / tối">
           <i class="ph ph-circle-half-tilt"></i>
         </button>
-        <button class="btn btn-icon btn-ghost no-print" id="btn-settings" title="Cài đặt" aria-label="Cài đặt">
+        <button class="btn btn-icon btn-ghost no-print mobile-only" id="btn-settings" type="button" title="Cài đặt" aria-label="Cài đặt">
           <i class="ph ph-gear-six"></i>
         </button>
-        <button class="btn btn-icon btn-ghost no-print" id="btn-account" title="Tài khoản" aria-label="Tài khoản" hidden>
+        <button class="btn btn-icon btn-ghost no-print mobile-only" id="btn-account" type="button" title="Tài khoản" aria-label="Tài khoản" hidden>
           <i class="ph ph-user-circle"></i>
         </button>
       </div>

@@ -1,16 +1,16 @@
-// Danh mục: nạp danh sách từ Excel, xem, sửa, xóa.
+// Danh mục: nạp danh sách từ Excel (kéo thả hoặc chọn file), lọc, sửa, xóa.
 
-import { el, clear, fmt, matchesAll, debounce, n, fold, STATUS } from '../../core/util.js';
-import { toast, confirm, empty, panel, banner, modal, field } from '../../core/ui.js';
-import * as excel from '../../core/excel.js';
-import * as st from '../../domain/stocktake.js';
-import { ghi } from '../../domain/activity.js';
 import { on } from '../../core/bus.js';
+import * as excel from '../../core/excel.js';
+import { confirm, empty, field, modal, pills, toast } from '../../core/ui.js';
+import { clear, debounce, el, fmt, fold, matchesAll, n, STATUS } from '../../core/util.js';
+import { ghi } from '../../domain/activity.js';
+import * as st from '../../domain/stocktake.js';
 
 const HEADER_SPEC = {
   code: ['ma tai san', 'ma ccdc', 'ma hang', 'ma san pham', 'ma vat tu', 'ma', 'code', 'sku'],
   name: ['ten tai san', 'ten hang', 'ten san pham', 'ten vat tu', 'dien giai', 'ten', 'name'],
-  qty:  ['tong so luong', 'so luong', 'sl ton', 'ton kho', 'sl', 'so luong so sach', 'quantity', 'qty'],
+  qty: ['tong so luong', 'so luong', 'sl ton', 'ton kho', 'sl', 'so luong so sach', 'quantity', 'qty'],
   location: ['vi tri', 'khu vuc', 'noi dat', 'bo phan', 'phong', 'location'],
   unit: ['don vi', 'dvt', 'don vi tinh', 'unit'],
 };
@@ -26,11 +26,6 @@ const MODULE = {
   mount,
 };
 
-/**
- * Dòng tổng kết cuối bảng ("TỔNG CỘNG", "Cộng", "Total") không phải hàng hóa.
- * Nhận ra bằng: không có mã tài sản, và tên là một trong các từ tổng kết.
- * Nếu nuốt nhầm dòng này thì tổng số lượng bị cộng gấp đôi.
- */
 const TONG_KET = /^(tong|tong cong|tong so|tong so luong|cong|cong don|total|sum|subtotal|grand total)\b/;
 
 function laDongTongKet(row) {
@@ -40,66 +35,112 @@ function laDongTongKet(row) {
 
 function mount({ view }) {
   let query = '';
-  let host;
+  let statusFilter = 'all';
+  let host, filterHost;
 
   const search = el('input', {
-    class: 'input', type: 'search', placeholder: 'Tìm trong danh mục',
+    class: 'input', type: 'search', placeholder: 'Tìm mã, tên hàng hoặc vị trí...',
     'aria-label': 'Tìm trong danh mục', autocomplete: 'off',
   });
   const onType = debounce(() => { query = search.value.trim(); paint(); }, 140);
   search.addEventListener('input', onType);
 
   host = el('div', {});
+  filterHost = el('div', {});
+
+  const dropzone = el('div', { class: 'dropzone' }, [
+    el('i', { class: 'ph ph-file-xls drop-icon', 'aria-hidden': 'true' }),
+    el('strong', { text: 'Kéo thả file Excel vào đây hoặc chọn thao tác bên dưới' }),
+    el('p', { class: 'muted small', style: 'margin:0;max-width:56ch', text: 'Tự động nhận diện sheet và các cột "Mã tài sản / Mã hàng", "Tên tài sản / Tên hàng", "Số lượng / SL tồn", "Vị trí".' }),
+    el('div', { class: 'dropzone-actions' }, [
+      el('button', { class: 'btn btn-primary', type: 'button', onclick: () => importExcel({ mode: 'replace' }) },
+        [el('i', { class: 'ph ph-upload-simple' }), 'Nạp file, thay danh sách']),
+      el('button', { class: 'btn', type: 'button', onclick: () => importExcel({ mode: 'merge' }) },
+        [el('i', { class: 'ph ph-plus' }), 'Nạp thêm vào danh sách']),
+      el('button', { class: 'btn', type: 'button', onclick: addManual },
+        [el('i', { class: 'ph ph-pencil-simple' }), 'Thêm tay một mã']),
+    ]),
+  ]);
+
+  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('is-drag'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-drag'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('is-drag');
+    const file = e.dataTransfer?.files?.[0];
+    if (file) importExcel({ mode: 'replace', file });
+  });
 
   view.append(
     el('div', { class: 'stack' }, [
-      panel({
-        title: 'Nạp danh sách từ Excel',
-        body: [
-          el('p', { class: 'muted small', text: 'File cần có cột mã, tên hàng và số lượng sổ sách. App tự tìm đúng sheet và đúng dòng tiêu đề, nhận cả các tên cột như "Mã CCDC", "Tên tài sản", "SL tồn".' }),
-          el('div', { class: 'row' }, [
-            el('button', { class: 'btn btn-primary', type: 'button', onclick: () => importExcel({ mode: 'replace' }) },
-              [el('i', { class: 'ph ph-upload-simple' }), 'Nạp file, thay danh sách']),
-            el('button', { class: 'btn', type: 'button', onclick: () => importExcel({ mode: 'merge' }) },
-              [el('i', { class: 'ph ph-plus' }), 'Nạp thêm vào danh sách']),
-            el('button', { class: 'btn', type: 'button', onclick: addManual },
-              [el('i', { class: 'ph ph-pencil-simple' }), 'Thêm tay một mã']),
-          ]),
-        ],
-      }),
+      dropzone,
       el('section', { class: 'panel' }, [
         el('div', { class: 'panel-head' }, [
-          el('h2', { text: 'Danh mục hàng' }),
+          el('h2', { text: 'Danh mục hàng hóa' }),
           el('div', { class: 'row row-end' }, [
             el('div', { class: 'search-wrap', style: 'min-width:220px' }, [
               el('i', { class: 'ph ph-magnifying-glass' }), search,
             ]),
             el('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: wipeList },
-              [el('i', { class: 'ph ph-trash' }), 'Xóa danh mục']),
+              [el('i', { class: 'ph ph-trash' }), 'Xóa hết']),
           ]),
         ]),
+        el('div', { class: 'panel-body', style: 'padding:10px 16px;border-bottom:1px solid var(--line-soft)' }, [filterHost]),
         el('div', { class: 'panel-body flush' }, [host]),
       ]),
     ]),
   );
 
+  function applyFilter(rows, sameNames) {
+    switch (statusFilter) {
+      case 'none': return rows.filter(r => r.status === 'none');
+      case 'low': return rows.filter(r => r.status === 'low');
+      case 'ok': return rows.filter(r => r.status === 'ok');
+      case 'over': return rows.filter(r => r.status === 'over' || r.status === 'adhoc');
+      case 'dupes': return rows.filter(r => {
+        const k = st.nameKey(r.name);
+        return k && sameNames.has(k);
+      });
+      default: return rows;
+    }
+  }
+
   function paint() {
     clear(host);
+    clear(filterHost);
     const rows = st.summary();
+    const sameNames = st.sameNameMap(rows);
+
+    const dupeCount = rows.filter(r => {
+      const k = st.nameKey(r.name);
+      return k && sameNames.has(k);
+    }).length;
+
+    filterHost.append(pills([
+      { value: 'all', label: 'Tất cả', count: rows.length },
+      { value: 'none', label: 'Chưa kiểm', count: rows.filter(r => r.status === 'none').length },
+      { value: 'low', label: 'Thiếu', count: rows.filter(r => r.status === 'low').length },
+      { value: 'ok', label: 'Đủ', count: rows.filter(r => r.status === 'ok').length },
+      { value: 'over', label: 'Thừa / Mới', count: rows.filter(r => r.status === 'over' || r.status === 'adhoc').length },
+      ...(dupeCount ? [{ value: 'dupes', label: 'Cùng tên khác mã', count: dupeCount }] : []),
+    ], { value: statusFilter, onChange: (v) => { statusFilter = v; paint(); } }));
+
     if (!rows.length) {
       host.append(empty({
         icon: 'ph-table',
         title: 'Danh mục đang trống',
-        text: 'Nạp file Excel ở trên. Trong lúc chờ, người kiểm vẫn thêm được hàng mới ngay tại màn hình Kiểm kê.',
+        text: 'Nạp file Excel ở khung phía trên. Trong lúc chờ, người kiểm vẫn thêm được hàng mới ngay tại màn hình Kiểm kê.',
       }));
       return;
     }
+
+    const pool = applyFilter(rows, sameNames);
     const shown = query
-      ? rows.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, query))
-      : rows;
+      ? pool.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, query))
+      : pool;
 
     if (!shown.length) {
-      host.append(empty({ icon: 'ph-magnifying-glass', title: 'Không có mã nào khớp', text: `Không tìm thấy "${query}".` }));
+      host.append(empty({ icon: 'ph-magnifying-glass', title: 'Không có mã nào khớp', text: `Không tìm thấy mục nào phù hợp${query ? ` với "${query}"` : ''}.` }));
       return;
     }
 
@@ -116,40 +157,73 @@ function mount({ view }) {
           el('th', { class: 'n', text: '' }),
         ]),
       ]),
-      el('tbody', {}, shown.map(r => el('tr', {}, [
-        el('td', { class: 'code', text: r.code }),
-        el('td', {}, [
-          el('div', { class: 'cell-title', text: r.name }),
-          r.location ? el('div', { class: 'cell-sub', text: r.location }) : null,
-        ]),
-        el('td', { class: 'n num', text: fmt(r.bookQty) }),
-        el('td', { class: 'n num', text: r.counted ? fmt(r.counted) : '–' }),
-        el('td', { class: 'n num', style: r.diff ? `color:${STATUS[r.diff > 0 ? 'over' : 'low'].color};font-weight:650` : '', text: r.counted ? (r.diff > 0 ? '+' : '') + fmt(r.diff) : '' }),
-        el('td', {}, [el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label })]),
-        el('td', { class: 'small muted', text: r.note || '' }),
-        el('td', { class: 'n nowrap' }, [
-          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Sửa', 'aria-label': `Sửa ${r.name}`, onclick: () => editItem(r) },
-            [el('i', { class: 'ph ph-pencil-simple' })]),
-          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Xóa', 'aria-label': `Xóa ${r.name}`, onclick: () => deleteItem(r) },
-            [el('i', { class: 'ph ph-trash' })]),
-        ]),
-      ]))),
+      el('tbody', {}, shown.map(r => {
+        const k = st.nameKey(r.name);
+        const peerCount = k && sameNames.has(k) ? sameNames.get(k).length - 1 : 0;
+        return el('tr', {}, [
+          el('td', { class: 'code', text: r.code }),
+          el('td', {}, [
+            el('div', { class: 'cell-title', text: r.name }),
+            el('div', { class: 'row', style: 'gap:6px;margin-top:2px' }, [
+              r.location ? el('span', { class: 'cell-sub', text: r.location }) : null,
+              peerCount ? el('span', { class: 'chip chip-accent', style: 'padding:1px 7px;font-size:11px', text: `Cùng tên (${peerCount} mã khác)` }) : null,
+            ]),
+          ]),
+          el('td', { class: 'n num', text: fmt(r.bookQty) }),
+          el('td', { class: 'n num', text: r.counted ? fmt(r.counted) : '–' }),
+          el('td', { class: 'n num', style: r.diff ? `color:${STATUS[r.diff > 0 ? 'over' : 'low'].color};font-weight:650` : '', text: r.counted ? (r.diff > 0 ? '+' : '') + fmt(r.diff) : '' }),
+          el('td', {}, [el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label })]),
+          el('td', { class: 'small muted', text: r.note || '' }),
+          el('td', { class: 'n nowrap' }, [
+            el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Sửa', 'aria-label': `Sửa ${r.name}`, onclick: () => editItem(r) },
+              [el('i', { class: 'ph ph-pencil-simple' })]),
+            el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Xóa', 'aria-label': `Xóa ${r.name}`, onclick: () => deleteItem(r) },
+              [el('i', { class: 'ph ph-trash' })]),
+          ]),
+        ]);
+      })),
       el('tfoot', {}, [
         el('tr', {}, [
-          el('td', { colspan: '2', text: `${fmt(shown.length)} mã${query ? ` (lọc từ ${fmt(rows.length)})` : ''}` }),
+          el('td', { colspan: '2', text: `${fmt(shown.length)} mã${shown.length !== rows.length ? ` (lọc từ ${fmt(rows.length)})` : ''}` }),
           el('td', { class: 'n num', text: fmt(shown.reduce((s, r) => s + r.bookQty, 0)) }),
           el('td', { class: 'n num', text: fmt(shown.reduce((s, r) => s + r.counted, 0)) }),
           el('td', { colspan: '4', text: '' }),
         ]),
       ]),
     ]);
-    host.append(el('div', { class: 'table-scroll', style: 'max-height:62vh;overflow-y:auto' }, [table]));
+
+    const mobileList = el('div', { class: 'mobile-list' }, shown.map(r => el('div', { class: 'm-row' }, [
+      el('div', { class: 'm-row-top' }, [
+        el('div', { style: 'min-width:0;flex:1' }, [
+          el('div', { class: 'cell-title', text: r.name }),
+          el('div', { class: 'row', style: 'gap:6px;margin-top:3px' }, [
+            el('span', { class: 'mono small muted', text: r.code }),
+            r.location ? el('span', { class: 'small muted', text: `· ${r.location}` }) : null,
+            el('span', { class: `chip ${STATUS[r.status].chip}`, text: STATUS[r.status].label }),
+          ]),
+        ]),
+        el('div', { class: 'nowrap' }, [
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': `Sửa ${r.name}`, onclick: () => editItem(r) }, [el('i', { class: 'ph ph-pencil-simple' })]),
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', 'aria-label': `Xóa ${r.name}`, onclick: () => deleteItem(r) }, [el('i', { class: 'ph ph-trash' })]),
+        ]),
+      ]),
+      el('div', { class: 'm-row-nums' }, [
+        el('span', {}, ['Sổ sách: ', el('b', { text: fmt(r.bookQty) })]),
+        el('span', {}, ['Đã kiểm: ', el('b', { text: r.counted ? fmt(r.counted) : '–' })]),
+        r.counted && r.diff !== 0
+          ? el('span', { style: `color:${STATUS[r.diff > 0 ? 'over' : 'low'].color};font-weight:650`, text: `Lệch: ${(r.diff > 0 ? '+' : '') + fmt(r.diff)}` })
+          : null,
+      ]),
+    ])));
+
+    host.append(
+      el('div', { class: 'table-scroll desktop-table', style: 'max-height:62vh;overflow-y:auto' }, [table]),
+      mobileList,
+    );
   }
 
   /* ---------- actions ---------- */
 
-  // `file` để trống thì mở hộp thoại chọn file. Truyền sẵn file vào được
-  // dùng khi kéo thả, và khi chạy thử tự động.
   async function importExcel({ mode, file = null }) {
     if (!file) file = await excel.pickFile();
     if (!file) return;
@@ -161,7 +235,6 @@ function mount({ view }) {
       return;
     }
 
-    // Pick the sheet whose header matches best.
     let best = null;
     for (const sheet of sheets) {
       const found = excel.detectHeader(sheet.rows, HEADER_SPEC);
@@ -169,7 +242,7 @@ function mount({ view }) {
       const rows = excel.dataRows(sheet.rows, found.headerIndex);
       const cand = { sheet, found, rows };
       if (!best || found.score > best.found.score ||
-          (found.score === best.found.score && rows.length > best.rows.length)) best = cand;
+        (found.score === best.found.score && rows.length > best.rows.length)) best = cand;
     }
 
     let records = [];
@@ -185,7 +258,6 @@ function mount({ view }) {
         unit: excel.cellText(row, cols.unit),
       }));
     } else {
-      // No usable header: assume the first three columns and say so.
       const sheet = sheets.find(s => s.rows.length > 1) || sheets[0];
       if (!sheet) { toast('File không có dữ liệu', { kind: 'bad' }); return; }
       const rows = sheet.rows.filter(r => (r || []).some(c => String(c ?? '').trim() !== ''));
@@ -198,13 +270,11 @@ function mount({ view }) {
       assumed = true;
     }
 
-    // Clean up: drop empty rows, drop rows that are clearly a header repeat.
     records = records.filter(r => (r.code || r.name) && !/^(ma|ma tai san|code)$/i.test(r.code || ''));
     const tongKet = records.filter(laDongTongKet).length;
     records = records.filter(r => !laDongTongKet(r));
     if (!records.length) { toast('Không thấy dòng dữ liệu nào trong file', { kind: 'bad', ms: 5000 }); return; }
 
-    // Merge duplicate codes by summing quantities, keeping every location.
     const merged = new Map();
     let dupes = 0;
     for (const r of records) {
@@ -244,7 +314,6 @@ function mount({ view }) {
     paint();
   }
 
-  // Cho phép chạy thử tự động: window.__kiemke.importExcel({ mode, file })
   if (typeof window !== 'undefined') window.__kiemke = { importExcel };
 
   function addManual() { editItem(null); }
@@ -252,8 +321,8 @@ function mount({ view }) {
   function editItem(row) {
     const codeIn = el('input', { class: 'input', value: row?.code ?? '', placeholder: 'Z39N065CCDC0003' });
     const nameIn = el('input', { class: 'input', value: row?.name ?? '', placeholder: 'Tên hàng' });
-    const qtyIn  = el('input', { class: 'input input-num', type: 'number', inputmode: 'numeric', value: String(row?.bookQty ?? 0) });
-    const locIn  = el('input', { class: 'input', value: row?.location ?? '', placeholder: 'Khu Bếp' });
+    const qtyIn = el('input', { class: 'input input-num', type: 'number', inputmode: 'numeric', value: String(row?.bookQty ?? 0) });
+    const locIn = el('input', { class: 'input', value: row?.location ?? '', placeholder: 'Khu Bếp' });
     if (row) codeIn.readOnly = true;
 
     modal({

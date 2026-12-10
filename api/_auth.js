@@ -88,6 +88,7 @@ export function publicUser(doc) {
     role: doc.role || 'staff',
     active: doc.active !== false,
     provider: doc.provider || 'password',
+    picture: doc.picture || '',
     createdAt: doc.createdAt,
     lastLoginAt: doc.lastLoginAt,
   };

@@ -16,7 +16,18 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 4173);
+
+/* Nhận --port/--host từ dòng lệnh (ưu tiên hơn biến môi trường). */
+const args = process.argv.slice(2);
+const argIndex = (name) => args.findIndex((a) => a === name || a.startsWith(name + '='));
+const argValue = (name) => {
+  const i = argIndex(name);
+  if (i < 0) return null;
+  const eq = args[i].indexOf('=');
+  return eq >= 0 ? args[i].slice(eq + 1) : (args[i + 1] ?? null);
+};
+const PORT = Number(argValue('--port') || process.env.PORT || 4173);
+const HOST = argValue('--host') || process.env.HOST || '127.0.0.1';
 
 /* ---------- Database ---------- */
 let memoryServer = null;
@@ -109,8 +120,8 @@ const server = http.createServer(async (req, res) => {
   await serveStatic(req, res, url.pathname);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\nWeb chạy ở:  http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`\nWeb chạy ở:  http://${HOST}:${PORT}`);
   console.log(`Google:      ${process.env.GOOGLE_CLIENT_ID ? 'đã bật' : 'chưa bật (thiếu GOOGLE_CLIENT_ID)'}`);
   console.log(`Mã nhóm:     ${process.env.WORKSPACE}`);
   console.log(`Mã mời:      ${process.env.JOIN_CODES || 'chưa đặt, chỉ người đầu tiên tự đăng ký được'}`);

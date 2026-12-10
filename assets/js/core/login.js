@@ -38,8 +38,6 @@ export function showLogin({ onDone } = {}) {
   const codeIn = el('input', { class: 'input', placeholder: 'Mã mời (nếu có)', spellcheck: 'false' });
   const mailIn = el('input', { class: 'input', type: 'email', placeholder: 'ten@congty.com', autocomplete: 'email', spellcheck: 'false' });
   const apiIn  = el('input', { class: 'input', value: config.get('apiBase') || '', placeholder: 'https://ten-api.vercel.app', spellcheck: 'false' });
-  // Mã nhóm do máy chủ quyết định. Chỉ hiện trong phần nâng cao, cho trường
-  // hợp hiếm là một máy chủ phục vụ nhiều chi nhánh.
   const wsIn   = el('input', { class: 'input', value: config.get('workspace') || '', placeholder: 'tự lấy từ máy chủ', spellcheck: 'false', autocapitalize: 'off' });
 
   const errBox = el('div', { class: 'banner bad', hidden: true }, [
@@ -52,7 +50,7 @@ export function showLogin({ onDone } = {}) {
 
   const submit = el('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, ['Đăng nhập']);
   const googleSlot = el('div', { style: 'display:flex;justify-content:center;min-height:44px' });
-  const extra = el('div', {});
+  const extra = el('div', { class: 'stack' });
 
   const form = el('form', { class: 'auth-form', onsubmit: async (e) => {
     e.preventDefault();
@@ -85,18 +83,6 @@ export function showLogin({ onDone } = {}) {
     }
   } });
 
-  function paintFields() {
-    clear(extra);
-    submit.textContent = mode === 'register' ? 'Tạo tài khoản' : 'Đăng nhập';
-    if (mode === 'register') {
-      extra.append(
-        fieldRow('Họ tên', nameIn, 'Tên này hiện cạnh từng lần nhập số.'),
-        fieldRow('Email', mailIn, 'Không bắt buộc. Điền đúng email Google thì sau này bấm nút Google là vào thẳng tài khoản này.'),
-        fieldRow('Mã mời', codeIn, 'Người đầu tiên của nhóm không cần mã. Người sau xin mã từ quản trị.'),
-      );
-    }
-  }
-
   function fieldRow(label, control, hint) {
     return el('div', { class: 'field' }, [
       el('label', { text: label }), control,
@@ -104,12 +90,30 @@ export function showLogin({ onDone } = {}) {
     ]);
   }
 
-  const toggle = el('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => {
-    mode = mode === 'login' ? 'register' : 'login';
+  function paintFields() {
+    clear(extra);
+    submit.textContent = mode === 'register' ? 'Tạo tài khoản' : 'Đăng nhập';
     passIn.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    toggle.textContent = mode === 'login' ? 'Chưa có tài khoản? Tạo mới' : 'Đã có tài khoản? Đăng nhập';
+    if (mode === 'register') {
+      extra.append(
+        fieldRow('Họ tên', nameIn, 'Tên này hiện cạnh từng lần nhập số.'),
+        fieldRow('Email (không bắt buộc)', mailIn, 'Điền đúng email Google thì sau này bấm nút Google là vào thẳng tài khoản này.'),
+        fieldRow('Mã mời', codeIn, 'Người đầu tiên của nhóm không cần mã. Người sau xin mã từ quản trị.'),
+      );
+    }
+  }
+
+  const tabLogin = el('button', { class: 'seg-tab', type: 'button', role: 'tab', 'aria-selected': 'true' }, ['Đăng nhập']);
+  const tabReg = el('button', { class: 'seg-tab', type: 'button', role: 'tab', 'aria-selected': 'false' }, ['Tạo tài khoản']);
+  const setMode = (next) => {
+    mode = next;
+    tabLogin.setAttribute('aria-selected', mode === 'login' ? 'true' : 'false');
+    tabReg.setAttribute('aria-selected', mode === 'register' ? 'true' : 'false');
+    showErr('');
     paintFields();
-  } }, ['Chưa có tài khoản? Tạo mới']);
+  };
+  tabLogin.onclick = () => setMode('login');
+  tabReg.onclick = () => setMode('register');
 
   form.append(
     fieldRow('Tên đăng nhập', userIn),
@@ -117,7 +121,6 @@ export function showLogin({ onDone } = {}) {
     extra,
     errBox,
     submit,
-    toggle,
   );
 
   host.append(
@@ -126,21 +129,22 @@ export function showLogin({ onDone } = {}) {
         el('span', { class: 'brand-mark' }, [el('i', { class: 'ph-bold ph-check-square-offset' })]),
         el('div', {}, [
           el('h1', { text: config.get('orgName') || 'Quản lý nội bộ' }),
-          el('p', { class: 'muted small', style: 'margin:0', text: 'Đăng nhập để dùng chung số liệu với cả nhóm.' }),
+          el('p', { class: 'muted small', style: 'margin:0', text: 'Đăng nhập để đồng bộ số liệu kiểm kê với cả nhóm.' }),
         ]),
       ]),
+      el('div', { class: 'seg-tabs auth-tabs', role: 'tablist' }, [tabLogin, tabReg]),
       form,
       el('div', { class: 'auth-sep' }, [el('span', { text: 'hoặc' })]),
       googleSlot,
       el('details', { class: 'auth-advanced' }, [
-        el('summary', { text: 'Thiết lập nâng cao' }),
+        el('summary', { text: 'Thiết lập kết nối & chế độ dùng trên máy' }),
         fieldRow('Địa chỉ máy chủ', apiIn, 'Để trống nếu chỉ dùng một mình trên máy này.'),
-        fieldRow('Mã nhóm', wsIn, 'Thường không phải điền: web tự lấy từ máy chủ. Chỉ sửa khi một máy chủ phục vụ nhiều chi nhánh.'),
+        fieldRow('Mã nhóm', wsIn, 'Thường web tự lấy từ máy chủ. Chỉ sửa khi một máy chủ phục vụ nhiều chi nhánh.'),
         el('button', { class: 'btn btn-block', type: 'button', onclick: () => {
           config.set({ apiBase: '' });
           hideLogin(); onDone?.();
-          toast('Đang dùng chế độ một mình, dữ liệu chỉ nằm trên máy này', { ms: 5000 });
-        } }, ['Dùng một mình, không cần tài khoản']),
+          toast('Đang dùng chế độ một mình, dữ liệu chỉ lưu trên máy này', { ms: 5000 });
+        } }, [el('i', { class: 'ph ph-hard-drives' }), 'Dùng một mình trên máy này']),
       ]),
     ]),
   );
@@ -155,25 +159,24 @@ async function setupGoogle(slot, { getCode, onDone, showErr }) {
     slot.append(el('p', { class: 'muted small', style: 'text-align:center;margin:0', text }));
   };
 
-  // The admin sets the client id once on the server; every device picks it up.
   let server = null;
   try { server = await auth.serverConfig(); } catch { /* máy chủ chưa tới được */ }
 
   if (server && server.google && !server.google.enabled) {
-    note('Máy chủ chưa bật đăng nhập Google. Quản trị thêm biến GOOGLE_CLIENT_ID là nút hiện ra.');
+    note('Máy chủ chưa bật đăng nhập Google.');
     return;
   }
 
   const clientId = config.get('googleClientId');
   if (!clientId) {
-    note('Đăng nhập Google chưa bật. Quản trị điền Google Client ID trong Cài đặt, hoặc đặt GOOGLE_CLIENT_ID trên máy chủ.');
+    note('Đăng nhập Google chưa bật (cấu hình Google Client ID trong Cài đặt hoặc trên máy chủ).');
     return;
   }
 
   let google;
   try {
     google = await loadGoogle();
-  } catch (err) {
+  } catch {
     note('Không tải được Google Sign-In. Kiểm tra mạng rồi mở lại trang.');
     return;
   }
@@ -204,8 +207,8 @@ async function setupGoogle(slot, { getCode, onDone, showErr }) {
       text: 'signin_with', locale: 'vi', width: 320,
     });
     google.accounts.id.prompt();
-  } catch (err) {
-    note('Google Client ID chưa đúng hoặc tên miền chưa được cho phép trong Google Cloud.');
+  } catch {
+    note('Google Client ID chưa đúng hoặc tên miền chưa được cấp phép.');
   }
 }
 

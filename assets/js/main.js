@@ -5,9 +5,10 @@ import * as config from './core/config.js';
 import * as auth from './core/auth.js';
 import { startSync, sync, syncNow } from './core/store.js';
 import { on } from './core/bus.js';
-import { toast, modal, field, confirm } from './core/ui.js';
+import { toast, modal, field, confirm, avatar, avatarName } from './core/ui.js';
 import { openSettings } from './core/settings.js';
-import { el, fmtTime } from './core/util.js';
+import * as people from './core/people.js';
+import { el, clear, fmtTime } from './core/util.js';
 import { showLogin, hideLogin } from './core/login.js';
 import { renderHome } from './modules/home/index.js';
 import { pruneExpired } from './domain/stocktake.js';
@@ -62,10 +63,30 @@ function paintHeader() {
   const name = document.getElementById('org-name');
   const sub = document.getElementById('org-sub');
   if (name) name.textContent = cfg.orgName || 'Quản lý nội bộ';
-  if (sub) sub.textContent = me ? `${me.name} · ${auth.ROLE_LABEL[me.role] || ''}` : (cfg.branch || 'Chưa đăng nhập');
+  if (sub) sub.textContent = cfg.branch || (me ? 'Đang đăng nhập' : 'Chưa đăng nhập');
 
   const accountBtn = document.getElementById('btn-account');
-  if (accountBtn) accountBtn.hidden = !config.get('apiBase');
+  if (accountBtn) {
+    accountBtn.hidden = !config.get('apiBase');
+    // Nút tài khoản mang luôn ảnh đại diện: nhìn là biết đang đăng nhập bằng ai.
+    clear(accountBtn);
+    accountBtn.append(me
+      ? avatar(me, { size: 24, title: `${me.name} · ${auth.ROLE_LABEL[me.role] || ''}` })
+      : el('i', { class: 'ph ph-user-circle' }));
+    accountBtn.classList.toggle('btn-avatar', Boolean(me));
+  }
+
+  // Khối tài khoản ở chân thanh bên: ảnh, tên, quyền. Bấm vào mở tài khoản.
+  const railUser = document.getElementById('rail-user');
+  if (railUser) {
+    railUser.hidden = !me;
+    if (me) {
+      const av = document.getElementById('rail-user-av');
+      clear(av); av.append(avatar(me, { size: 30 }));
+      document.getElementById('rail-user-name').textContent = me.name;
+      document.getElementById('rail-user-role').textContent = auth.ROLE_LABEL[me.role] || '';
+    }
+  }
 
   registry.setContext({ orgName: cfg.orgName, branch: cfg.branch, userName: me?.name || cfg.userName, role: auth.role() });
 }
@@ -107,6 +128,7 @@ function openAccount() {
         });
         if (!ok) return;
         auth.signOut();
+        people.xoa();   // không để tên và ảnh đồng nghiệp ở lại máy sau khi đăng xuất
         showLogin({ onDone: afterSignIn });
       } },
     ],
@@ -119,6 +141,7 @@ function afterSignIn() {
   registry.go('', { replace: true });
   startSync();
   paintSync();
+  people.taiVe({ force: true }).then(() => registry.render());
   auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });
 }
 
@@ -139,6 +162,7 @@ function boot() {
   document.getElementById('btn-settings')?.addEventListener('click', openSettings);
   document.getElementById('btn-settings-rail')?.addEventListener('click', openSettings);
   document.getElementById('btn-account')?.addEventListener('click', openAccount);
+  document.getElementById('rail-user')?.addEventListener('click', openAccount);
   for (const id of ['sync-top', 'sync-rail']) {
     document.getElementById(id)?.addEventListener('click', () => {
       if (!config.get('apiBase')) { openSettings(); return; }
@@ -162,6 +186,7 @@ function boot() {
   if (!gate()) return;
 
   registry.render();
+  people.taiVe().then(() => registry.render());
   startSync();
   paintSync();
   auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });

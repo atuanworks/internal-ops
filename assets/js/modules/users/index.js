@@ -1,7 +1,7 @@
 // Người dùng: xem, đổi quyền, khóa, tạo tài khoản. Chỉ quản lý và quản trị.
 
-import { el, clear, fmtDateTime } from '../../core/util.js';
-import { panel, empty, loading, toast, confirm, modal, field, banner } from '../../core/ui.js';
+import { el, clear, fmt, fmtDateTime } from '../../core/util.js';
+import { panel, empty, loading, toast, confirm, modal, field, banner, avatar } from '../../core/ui.js';
 import * as auth from '../../core/auth.js';
 import * as config from '../../core/config.js';
 
@@ -16,10 +16,13 @@ const SCREEN = {
 
 function mount({ view }) {
   const host = el('div', {});
+  const statsHost = el('div', {});
+
   view.append(el('div', { class: 'stack' }, [
     !config.get('apiBase')
       ? banner('Đang chạy chế độ một mình trên máy này, nên chưa có tài khoản nào. Cấu hình máy chủ trong Cài đặt để dùng chung và phân quyền.', { kind: 'info' })
       : null,
+    statsHost,
     el('section', { class: 'panel' }, [
       el('div', { class: 'panel-head' }, [
         el('h2', { text: 'Tài khoản trong nhóm' }),
@@ -31,16 +34,17 @@ function mount({ view }) {
       el('div', { class: 'panel-body flush' }, [host]),
     ]),
     panel({
-      title: 'Các mức quyền',
-      body: auth.ROLES.map(role => el('p', { class: 'small' }, [
-        el('b', { text: auth.ROLE_LABEL[role] + ': ' }),
-        auth.ROLE_HELP[role],
-      ])),
+      title: 'Phân quyền theo vai trò',
+      body: el('div', { class: 'grid-3' }, auth.ROLES.map(role => el('div', { class: 'kpi-mini' }, [
+        el('div', { class: 'cell-title', text: auth.ROLE_LABEL[role] }),
+        el('div', { class: 'small muted', style: 'margin-top:4px', text: auth.ROLE_HELP[role] }),
+      ]))),
     }),
   ]));
 
   async function paint() {
     clear(host);
+    clear(statsHost);
     if (!config.get('apiBase')) {
       host.append(empty({ icon: 'ph-user', title: 'Chưa dùng tài khoản', text: 'Chế độ một mình không cần đăng nhập.' }));
       return;
@@ -50,6 +54,12 @@ function mount({ view }) {
       const users = await auth.listUsers();
       clear(host);
       if (!users.length) { host.append(empty({ icon: 'ph-users', title: 'Chưa có tài khoản nào' })); return; }
+      const activeCount = users.filter(u => u.active).length;
+      statsHost.append(el('div', { class: 'metrics' }, [
+        metricTile('Tổng tài khoản', fmt(users.length)),
+        metricTile('Đang hoạt động', fmt(activeCount), 'ok'),
+        metricTile('Đã khóa', fmt(users.length - activeCount), users.length - activeCount ? 'low' : ''),
+      ]));
       host.append(table(users));
     } catch (err) {
       clear(host);
@@ -57,9 +67,23 @@ function mount({ view }) {
     }
   }
 
-  function table(users) {
+  function makeRoleSelect(u) {
     const me = auth.user();
-    return el('div', { class: 'table-scroll' }, [
+    const roleSel = el('select', { class: 'select', style: 'min-height:34px;max-width:190px',
+      'aria-label': `Quyền của ${u.name}`, disabled: !auth.can('admin') },
+      auth.ROLES.map(r => el('option', { value: r, selected: u.role === r, text: auth.ROLE_LABEL[r] })));
+    roleSel.addEventListener('change', async () => {
+      try {
+        await auth.setRole(u.id, roleSel.value);
+        toast(`${u.name}: ${auth.ROLE_LABEL[roleSel.value]}`, { kind: 'ok' });
+        if (u.id === me?.id) await auth.refresh();
+      } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); roleSel.value = u.role; }
+    });
+    return roleSel;
+  }
+
+  function table(users) {
+    const desktop = el('div', { class: 'table-scroll desktop-table' }, [
       el('table', { class: 'grid' }, [
         el('thead', {}, [el('tr', {}, [
           el('th', { text: 'Người dùng' }),
@@ -69,46 +93,70 @@ function mount({ view }) {
           el('th', { text: 'Lần vào gần nhất' }),
           el('th', { text: '' }),
         ])]),
-        el('tbody', {}, users.map(u => {
-          const roleSel = el('select', { class: 'select', style: 'min-height:34px;max-width:190px',
-            'aria-label': `Quyền của ${u.name}`, disabled: !auth.can('admin') },
-            auth.ROLES.map(r => el('option', { value: r, selected: u.role === r, text: auth.ROLE_LABEL[r] })));
-          roleSel.addEventListener('change', async () => {
-            try {
-              await auth.setRole(u.id, roleSel.value);
-              toast(`${u.name}: ${auth.ROLE_LABEL[roleSel.value]}`, { kind: 'ok' });
-              if (u.id === me?.id) await auth.refresh();
-            } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); roleSel.value = u.role; }
-          });
-
-          return el('tr', {}, [
-            el('td', {}, [
-              el('div', { class: 'cell-title', text: u.name || u.username }),
-              el('div', { class: 'cell-sub', text: u.username || u.email }),
+        el('tbody', {}, users.map(u => el('tr', {}, [
+          el('td', {}, [
+            el('div', { class: 'avatar-row' }, [
+              avatar(u, { size: 32 }),
+              el('div', { class: 'avatar-text' }, [
+                el('span', { class: 'cell-title', text: u.name || u.username }),
+                el('span', { class: 'cell-sub', text: u.username || u.email }),
+              ]),
             ]),
-            el('td', { class: 'small' }, [u.provider === 'google' ? 'Google' : 'Mật khẩu']),
-            el('td', {}, [roleSel]),
-            el('td', {}, [el('span', {
-              class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
-              text: u.active ? 'Đang dùng' : 'Đã khóa',
-            })]),
-            el('td', { class: 'small muted', text: u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'Chưa vào lần nào' }),
-            el('td', { class: 'nowrap' }, auth.can('admin') ? [
-              el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Đặt lại mật khẩu',
-                onclick: () => resetPass(u, paint) }, [el('i', { class: 'ph ph-key' })]),
-              el('button', { class: 'btn btn-sm btn-ghost', type: 'button',
-                title: u.active ? 'Khóa tài khoản' : 'Mở khóa',
-                onclick: () => toggleActive(u, paint) },
-                [el('i', { class: `ph ${u.active ? 'ph-lock' : 'ph-lock-open'}` })]),
-            ] : []),
-          ]);
-        })),
+          ]),
+          el('td', { class: 'small' }, [u.provider === 'google' ? 'Google' : 'Mật khẩu']),
+          el('td', {}, [makeRoleSelect(u)]),
+          el('td', {}, [el('span', {
+            class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
+            text: u.active ? 'Đang dùng' : 'Đã khóa',
+          })]),
+          el('td', { class: 'small muted', text: u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'Chưa vào lần nào' }),
+          el('td', { class: 'nowrap' }, auth.can('admin') ? [
+            el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Đặt lại mật khẩu',
+              onclick: () => resetPass(u, paint) }, [el('i', { class: 'ph ph-key' })]),
+            el('button', { class: 'btn btn-sm btn-ghost', type: 'button',
+              title: u.active ? 'Khóa tài khoản' : 'Mở khóa',
+              onclick: () => toggleActive(u, paint) },
+              [el('i', { class: `ph ${u.active ? 'ph-lock' : 'ph-lock-open'}` })]),
+          ] : []),
+        ]))),
       ]),
     ]);
+
+    const mobile = el('div', { class: 'mobile-list' }, users.map(u => el('div', { class: 'm-row' }, [
+      el('div', { class: 'm-row-top' }, [
+        el('div', { class: 'avatar-row', style: 'flex:1;min-width:0' }, [
+          avatar(u, { size: 34 }),
+          el('div', { class: 'avatar-text' }, [
+            el('span', { class: 'cell-title', text: u.name || u.username }),
+            el('span', { class: 'cell-sub', text: `${u.username || u.email} · ${u.provider === 'google' ? 'Google' : 'Mật khẩu'}` }),
+          ]),
+        ]),
+        el('span', {
+          class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
+          text: u.active ? 'Đang dùng' : 'Đã khóa',
+        }),
+      ]),
+      el('div', { class: 'row', style: 'justify-content:space-between' }, [
+        makeRoleSelect(u),
+        auth.can('admin') ? el('div', { class: 'nowrap' }, [
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Đặt lại mật khẩu', onclick: () => resetPass(u, paint) }, [el('i', { class: 'ph ph-key' })]),
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: u.active ? 'Khóa tài khoản' : 'Mở khóa', onclick: () => toggleActive(u, paint) }, [el('i', { class: `ph ${u.active ? 'ph-lock' : 'ph-lock-open'}` })]),
+        ]) : null,
+      ]),
+    ])));
+
+    return el('div', {}, [desktop, mobile]);
   }
 
   paint();
   return () => {};
+}
+
+function metricTile(label, value, tone = '') {
+  return el('div', { class: 'metric' }, [
+    el('div', { class: 'metric-label', text: label }),
+    el('div', { class: `metric-value${tone ? ' ' + tone : ''}`, text: value }),
+  ]);
 }
 
 function createUser(done) {

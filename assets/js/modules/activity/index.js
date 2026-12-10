@@ -1,11 +1,11 @@
 // Màn hình Nhật ký: ai làm gì, lúc nào.
-//
-// Chỉ đọc. Không có nút sửa hay xóa — nhật ký mà sửa được thì vô nghĩa.
+// Chỉ đọc. Không có nút sửa hay xóa.
 
-import { el, clear, fmt, fmtDateTime, fold } from '../../core/util.js';
-import { empty, panel, pills } from '../../core/ui.js';
+import { el, clear, fmt, fmtDateTime, fold, debounce } from '../../core/util.js';
+import { empty, panel, pills, avatar } from '../../core/ui.js';
 import * as nk from '../../domain/activity.js';
 import * as st from '../../domain/stocktake.js';
+import * as people from '../../core/people.js';
 import { on } from '../../core/bus.js';
 
 const NHOM = [
@@ -20,13 +20,79 @@ function mount({ view }) {
   let locAi = '';
   let timKiem = '';
 
-  const host = el('div', { class: 'stack' });
-  view.append(host);
+  const statsHost = el('div', {});
+  const pillsHost = el('div', {});
+  const listHost = el('div', {});
 
-  function paint() {
-    clear(host);
+  const oTim = el('input', {
+    class: 'input', type: 'search',
+    placeholder: 'Tìm theo mã, nội dung hoặc tên người...',
+    'aria-label': 'Tìm trong nhật ký',
+  });
+  const onType = debounce(() => { timKiem = oTim.value.trim(); paintList(); }, 140);
+  oTim.addEventListener('input', onType);
 
+  const locNguoi = el('select', {
+    class: 'input',
+    'aria-label': 'Lọc theo người thao tác',
+    onchange: (e) => { locAi = e.target.value; paintList(); },
+  });
+
+  view.append(
+    el('div', { class: 'stack' }, [
+      statsHost,
+      panel({
+        title: 'Lọc nhật ký',
+        body: el('div', { class: 'stack' }, [
+          pillsHost,
+          el('div', { class: 'filter-row' }, [
+            el('div', { class: 'search-wrap', style: 'flex:1 1 240px' }, [
+              el('i', { class: 'ph ph-magnifying-glass' }),
+              oTim,
+            ]),
+            locNguoi,
+          ]),
+        ]),
+      }),
+      listHost,
+    ]),
+  );
+
+  function demNhom(id) {
+    return nk.ganDay({ limit: 5000, viec: id }).length;
+  }
+
+  function paintControls() {
     const nguoi = nk.nhungAi();
+    const homNay = new Date().toISOString().slice(0, 10);
+    const soHomNay = nk.ganDay({ limit: 5000, tuNgay: homNay }).length;
+
+    clear(statsHost);
+    statsHost.append(el('div', { class: 'metrics' }, [
+      metric('Việc đã ghi', fmt(nk.log.size), 'từ lúc bắt đầu'),
+      metric('Hôm nay', fmt(soHomNay), 'thao tác trong ngày'),
+      metric('Người tham gia', fmt(nguoi.length), nguoi[0] ? `nhiều nhất: ${nguoi[0].ten}` : 'chưa có ai'),
+    ]));
+
+    clear(pillsHost);
+    pillsHost.append(pills(
+      NHOM.map(g => ({ value: g.id, label: g.nhan, count: demNhom(g.id) })),
+      { value: locViec, onChange: (v) => { locViec = v ?? ''; paintList(); } },
+    ));
+
+    clear(locNguoi);
+    locNguoi.append(
+      el('option', { value: '', text: 'Mọi người' }),
+      ...nguoi.map(p => el('option', {
+        value: p.id || p.ten,
+        text: `${p.ten} (${p.lan})`,
+        selected: (p.id || p.ten) === locAi ? '' : null,
+      })),
+    );
+  }
+
+  function paintList() {
+    clear(listHost);
     const rows = nk.ganDay({ limit: 400, viec: locViec, byId: locAi })
       .filter(r => {
         if (!timKiem) return true;
@@ -34,49 +100,8 @@ function mount({ view }) {
         return fold(`${r.code} ${r.detail} ${r.by}`).includes(q);
       });
 
-    // Tóm tắt trên cùng
-    const homNay = new Date().toISOString().slice(0, 10);
-    const soHomNay = nk.ganDay({ limit: 5000, tuNgay: homNay }).length;
-
-    host.append(el('div', { class: 'metrics' }, [
-      metric('Việc đã ghi', fmt(nk.log.size), 'từ lúc bắt đầu'),
-      metric('Hôm nay', fmt(soHomNay), 'thao tác trong ngày'),
-      metric('Người tham gia', fmt(nguoi.length), nguoi[0] ? `nhiều nhất: ${nguoi[0].ten}` : 'chưa có ai'),
-    ]));
-
-    // Bộ lọc
-    const oTim = el('input', {
-      class: 'input', type: 'search', value: timKiem,
-      placeholder: 'Tìm theo mã, nội dung hoặc tên người',
-      oninput: (e) => { timKiem = e.target.value; paint(); e.target.focus?.(); },
-    });
-
-    const locNguoi = el('select', {
-      class: 'input',
-      onchange: (e) => { locAi = e.target.value; paint(); },
-    }, [
-      el('option', { value: '', text: 'Mọi người' }),
-      ...nguoi.map(p => el('option', {
-        value: p.id || p.ten,
-        text: `${p.ten} (${p.lan})`,
-        selected: (p.id || p.ten) === locAi ? '' : null,
-      })),
-    ]);
-
-    host.append(panel({
-      title: 'Lọc nhật ký',
-      body: el('div', { class: 'stack' }, [
-        pills(
-          NHOM.map(g => ({ value: g.id, label: g.nhan, count: demNhom(g.id) })),
-          { value: locViec, onChange: (v) => { locViec = v ?? ''; paint(); } },
-        ),
-        el('div', { class: 'filter-row' }, [oTim, locNguoi]),
-      ]),
-    }));
-
-    // Danh sách
     if (!rows.length) {
-      host.append(empty({
+      listHost.append(empty({
         icon: 'ph-clock-counter-clockwise',
         title: nk.log.size ? 'Không có việc nào khớp bộ lọc' : 'Chưa có việc nào được ghi',
         text: nk.log.size
@@ -97,14 +122,10 @@ function mount({ view }) {
       list.append(dong(r));
     }
 
-    host.append(panel({
+    listHost.append(panel({
       title: `Việc đã làm (${fmt(rows.length)})`,
       body: list,
     }));
-  }
-
-  function demNhom(id) {
-    return nk.ganDay({ limit: 5000, viec: id }).length;
   }
 
   function dong(r) {
@@ -119,7 +140,6 @@ function mount({ view }) {
           r.code ? el('span', { class: 'tl-code', text: r.code }) : null,
           ten ? el('span', { class: 'tl-name', text: ten }) : null,
         ]),
-        // Tên hàng đã hiện ở dòng trên rồi, khỏi lặp lại.
         (r.detail && r.detail !== ten) ? el('div', { class: 'tl-detail', text: r.detail }) : null,
         (r.truoc || r.sau) ? el('div', { class: 'tl-change' }, [
           r.truoc ? el('span', { class: 'tl-before', text: r.truoc }) : null,
@@ -128,15 +148,20 @@ function mount({ view }) {
         ]) : null,
       ]),
       el('div', { class: 'tl-who' }, [
-        el('span', { class: 'tl-person', text: r.by || '—' }),
+        el('span', { class: 'tl-person' }, [
+          avatar(people.de(r.byId, r.by), { size: 20 }),
+          el('span', { text: r.by || '—' }),
+        ]),
         el('span', { class: 'tl-time', text: fmtDateTime(r.at) }),
       ]),
     ]);
   }
 
-  paint();
-  const off = on('store:changed', paint);
-  return () => off();
+  function paintAll() { paintControls(); paintList(); }
+
+  paintAll();
+  const off = on('store:changed', paintAll);
+  return () => { off(); onType.cancel?.(); };
 }
 
 function metric(label, value, sub) {

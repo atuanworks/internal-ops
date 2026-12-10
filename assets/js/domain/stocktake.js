@@ -94,9 +94,24 @@ export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
   return rec;
 }
 
+/** Chỉ người đã nhập lần kiểm đó mới được sửa hoặc xóa. */
+export function canModifyEntry(entry) {
+  if (!entry) return false;
+  const myId = config.whoamiId();
+  if (entry.byId) {
+    return Boolean(myId && entry.byId === myId);
+  }
+  if (myId) return false;
+  const myDevice = config.get('deviceId');
+  if (entry.device && myDevice && entry.device !== myDevice) return false;
+  const myName = config.whoami();
+  if (entry.by && myName && entry.by !== myName) return false;
+  return true;
+}
+
 export function editCount(id, patch) {
   const cur = counts.byId(id);
-  if (!cur) return null;
+  if (!cur || !canModifyEntry(cur)) return null;
   const next = { ...cur };
   if (patch.ok !== undefined) next.ok = n(patch.ok, 0);
   if (patch.damaged !== undefined) next.damaged = n(patch.damaged, 0);
@@ -115,7 +130,7 @@ export function editCount(id, patch) {
 
 export function removeCount(id) {
   const cur = counts.byId(id);
-  if (!cur) return false;
+  if (!cur || !canModifyEntry(cur)) return false;
   counts.remove(id);
   ghi('kiem.xoa', {
     code: cur.code,
@@ -224,11 +239,20 @@ export function totals(rows = summary()) {
   return t;
 }
 
+/** Normalized name key for matching items that share a name but have different codes. */
+export function nameKey(name) {
+  return String(name || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 /** Per-name rollup: same name, different codes (the pivot the manager asked for). */
 export function byName(rows = summary()) {
   const map = new Map();
   for (const r of rows) {
-    const key = r.name.replace(/\s+/g, ' ').trim().toLowerCase() || '(không tên)';
+    const key = nameKey(r.name) || '(không tên)';
     if (!map.has(key)) {
       map.set(key, { name: r.name.trim() || '(không tên)', codes: [], bookQty: 0, counted: 0, damaged: 0 });
     }
@@ -247,13 +271,33 @@ export function byName(rows = summary()) {
   return out.sort((a, b) => b.codeCount - a.codeCount || a.name.localeCompare(b.name, 'vi'));
 }
 
+/** Map of normalized name -> rows sharing that name across multiple distinct codes. */
+export function sameNameMap(rows = summary()) {
+  const buckets = new Map();
+  for (const r of rows) {
+    const key = nameKey(r.name);
+    if (!key) continue;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(r);
+  }
+  const dupes = new Map();
+  for (const [key, list] of buckets) {
+    if (list.length > 1) dupes.set(key, list);
+  }
+  return dupes;
+}
+
 /** Search + sort for the counting screen: unchecked first, satisfied last. */
-export function searchItems(query, { limit = 40 } = {}) {
-  const rows = summary();
+export function searchItems(query, { limit = 40, rows } = {}) {
+  const all = rows ?? summary();
   const q = String(query || '').trim();
   const pool = q
-    ? rows.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, q))
-    : rows;
+    ? all.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, q))
+    : all;
 
   const rank = (r) => {
     if (r.counted === 0) return 0;

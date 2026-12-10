@@ -133,6 +133,8 @@ export default handler(async (req, res) => {
         googleSub: profile.sub,
         email: profile.email,
         name: doc.name || profile.name,
+        // Ảnh đại diện theo Google: người ta đổi ảnh thì lần đăng nhập sau tự cập nhật.
+        picture: profile.picture || doc.picture || '',
         updatedAt: now,
       };
       if (isOwnerEmail(profile.email) && doc.role !== 'admin') patch.role = 'admin';
@@ -160,6 +162,7 @@ export default handler(async (req, res) => {
       email: profile.email,
       googleSub: profile.sub,
       name: profile.name || profile.email,
+      picture: profile.picture || '',
       role: (owner || count === 0) ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
       provider: 'google',
       active: true,
@@ -176,6 +179,21 @@ export default handler(async (req, res) => {
 
   if (action === 'me') {
     res.status(200).json({ user, workspace });
+    return;
+  }
+
+  // Danh bạ nội bộ: tên và ảnh của người cùng nhóm, để hiện cạnh số liệu.
+  // Ai đăng nhập cũng xem được — cần biết đồng nghiệp nào nhập con số nào.
+  // Không kèm email, quyền hay trạng thái: phần đó là của mục quản trị.
+  if (action === 'directory') {
+    const docs = await coll.find({ _ws: workspace }).limit(500).toArray();
+    res.status(200).json({
+      people: docs.map(d => ({
+        id: d._key,
+        name: d.name || d.username || '',
+        picture: d.picture || '',
+      })),
+    });
     return;
   }
 

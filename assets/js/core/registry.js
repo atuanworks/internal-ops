@@ -1,29 +1,15 @@
 // Two-level registry + hash router.
 //
-//   App  = một chức năng lớn của web, hiện thành một ô ở Trang chủ.
-//   Screen = một màn hình bên trong chức năng đó, hiện ở menu khi đã vào.
-//
-//   registerApp({
-//     id: 'kiemke',
-//     title: 'Kiểm kê tài sản',
-//     tagline: 'Đếm hàng, đối chiếu sổ sách, xuất biên bản',
-//     icon: 'ph-clipboard-text',
-//     roles: ['admin'],              // ai thấy ô này. Bỏ trống = mọi người
-//     order: 10,
-//     screens: [screenModule, ...],  // màn hình đầu là mặc định
-//   })
-//
-//   Screen = { id, title, short, icon, roles?, badge?, mount({view, params, ctx, go}) }
+//   App    = một chức năng lớn của web, hiện thành một nhóm ở thanh bên và Trang chủ.
+//   Screen = một màn hình bên trong chức năng đó.
 //
 // Địa chỉ: #/            trang chủ
 //          #/kiemke      chức năng kiểm kê, mở màn hình đầu
 //          #/kiemke/chot một màn hình cụ thể
-//
-// Thêm chức năng mới: tạo folder trong modules/, khai báo trong modules/index.js.
-// Không phải sửa file này.
 
 import { el, clear } from './util.js';
 import { emit, on } from './bus.js';
+import { modal } from './ui.js';
 
 const apps = [];
 let currentApp = null;
@@ -72,8 +58,6 @@ function parseHash() {
 export function go(path = '', { params, replace = false } = {}) {
   const qs = params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '';
   const url = `#/${String(path).replace(/^\/+/, '')}${qs}`;
-  // Gán location.hash bằng đúng giá trị cũ thì trình duyệt không bắn hashchange,
-  // màn hình sẽ đứng im. Trường hợp đó phải tự vẽ lại.
   if (replace || location.hash === url) { history.replaceState(null, '', url); render(); }
   else location.hash = url;
 }
@@ -170,8 +154,8 @@ function paintChrome() {
   renderNav();
 }
 
-function navButton(screen, { compact }) {
-  const active = currentScreen?.id === screen.id;
+function navButton(app, screen, { compact }) {
+  const active = currentApp?.id === app.id && currentScreen?.id === screen.id;
   let count = null;
   try { count = screen.badge?.(context); } catch {}
 
@@ -179,11 +163,11 @@ function navButton(screen, { compact }) {
     class: compact ? 'tab' : 'nav-item',
     type: 'button',
     'aria-current': active ? 'page' : null,
-    onclick: () => go(`${currentApp.id}/${screen.id}`),
+    onclick: () => go(`${app.id}/${screen.id}`),
   }, [
     el('i', { class: `ph ${active ? 'ph-bold ' : ''}${screen.icon || 'ph-circle'}`, 'aria-hidden': 'true' }),
     el('span', { text: compact ? (screen.short || screen.title) : screen.title }),
-    !compact && count ? el('span', { class: 'pip num', text: String(count) }) : null,
+    !compact && count !== null && count !== undefined ? el('span', { class: 'pip num', text: String(count) }) : null,
   ]);
 }
 
@@ -195,52 +179,95 @@ function homeButton({ compact }) {
     'aria-current': active ? 'page' : null,
     onclick: () => home(),
   }, [
-    el('i', { class: `ph ${active ? 'ph-bold ' : ''}ph-squares-four`, 'aria-hidden': 'true' }),
-    el('span', { text: compact ? 'Trang chủ' : 'Trang chủ' }),
+    el('i', { class: `ph ${active ? 'ph-bold ' : ''}ph-house`, 'aria-hidden': 'true' }),
+    el('span', { text: 'Trang chủ' }),
   ]);
+}
+
+function openMobileMenu(allEntries) {
+  modal({
+    title: 'Tất cả chức năng',
+    body: el('div', { class: 'stack' }, allEntries.map(({ app, screens }) =>
+      el('div', { class: 'stack' }, [
+        el('div', { class: 'rail-section', style: 'padding:4px 0 0', text: app.title }),
+        el('div', { class: 'nav' }, screens.map(screen => {
+          const active = currentApp?.id === app.id && currentScreen?.id === screen.id;
+          let count = null;
+          try { count = screen.badge?.(context); } catch {}
+          return el('button', {
+            class: 'nav-item',
+            type: 'button',
+            'aria-current': active ? 'page' : null,
+            onclick: () => {
+              document.getElementById('modal')?.close();
+              go(`${app.id}/${screen.id}`);
+            },
+          }, [
+            el('i', { class: `ph ${active ? 'ph-bold ' : ''}${screen.icon || 'ph-circle'}` }),
+            el('span', { text: screen.title }),
+            count !== null && count !== undefined ? el('span', { class: 'pip num', text: String(count) }) : null,
+          ]);
+        })),
+      ]),
+    )),
+    actions: [{ label: 'Đóng', class: 'btn-ghost' }],
+  });
 }
 
 export function renderNav() {
   const rail = document.getElementById('nav-rail');
   const tabs = document.getElementById('nav-tabs');
-  const railTitle = document.getElementById('rail-section');
+  const visibleApps = listApps();
 
+  // Desktop rail: luôn hiện toàn bộ mục để người dùng hình dung tổng thể và chuyển nhanh 1 bấm.
   if (rail) {
     clear(rail);
     rail.append(homeButton({ compact: false }));
-    if (currentApp) {
-      const screens = screensOf(currentApp);
-      if (railTitle) { railTitle.hidden = false; railTitle.textContent = currentApp.title; }
-      for (const screen of screens) rail.append(navButton(screen, { compact: false }));
-    } else {
-      if (railTitle) railTitle.hidden = true;
-      for (const app of listApps()) {
-        rail.append(el('button', {
-          class: 'nav-item', type: 'button', onclick: () => go(app.id),
-        }, [
-          el('i', { class: `ph ${app.icon || 'ph-squares-four'}`, 'aria-hidden': 'true' }),
-          el('span', { text: app.title }),
-        ]));
+    for (const app of visibleApps) {
+      const screens = screensOf(app);
+      if (!screens.length) continue;
+      rail.append(el('div', { class: 'rail-section', text: app.title }));
+      for (const screen of screens) {
+        rail.append(navButton(app, screen, { compact: false }));
       }
     }
   }
 
+  // Mobile tabbar: 4 mục chính + nút "Thêm" nếu còn màn hình/chức năng khác.
   if (tabs) {
     clear(tabs);
     tabs.append(homeButton({ compact: true }));
-    const screens = currentApp ? screensOf(currentApp).slice(0, 4) : [];
-    for (const screen of screens) tabs.append(navButton(screen, { compact: true }));
+    const activeApp = currentApp || visibleApps[0] || null;
+    const screens = activeApp ? screensOf(activeApp) : [];
+    const overflowExist = screens.length > 4 || visibleApps.length > 1;
+    const directScreens = overflowExist ? screens.slice(0, 3) : screens.slice(0, 4);
+
+    if (activeApp) {
+      for (const screen of directScreens) {
+        tabs.append(navButton(activeApp, screen, { compact: true }));
+      }
+    }
+
+    if (overflowExist) {
+      const shownIds = new Set(directScreens.map(s => `${activeApp?.id}/${s.id}`));
+      const moreActive = currentApp && currentScreen && !shownIds.has(`${currentApp.id}/${currentScreen.id}`);
+      const allEntries = visibleApps.map(app => ({ app, screens: screensOf(app) })).filter(x => x.screens.length);
+      tabs.append(el('button', {
+        class: 'tab',
+        type: 'button',
+        'aria-current': moreActive ? 'page' : null,
+        onclick: () => openMobileMenu(allEntries),
+      }, [
+        el('i', { class: `ph ${moreActive ? 'ph-bold ' : ''}ph-squares-four`, 'aria-hidden': 'true' }),
+        el('span', { text: 'Thêm' }),
+      ]));
+    }
     tabs.hidden = false;
   }
 }
 
 let listening = false;
 
-/**
- * Bật bộ định tuyến. Gọi được nhiều lần: chỉ gắn sự kiện ở lần đầu.
- * Phải gọi kể cả khi chưa đăng nhập, nếu không thì người đăng nhập xong
- * bấm gì cũng không chuyển màn hình.
- */
 export function start({ paint = true } = {}) {
   if (!listening) {
     listening = true;
