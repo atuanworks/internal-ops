@@ -33,6 +33,18 @@ function checkWorkspace(value) {
   return ws;
 }
 
+/**
+ * Email luôn là quản trị viên, khai trong ADMIN_EMAILS (ngăn cách bằng dấu phẩy).
+ * Dùng cho chủ hệ thống: dựng lại database, đổi máy chủ, hay lỡ tay bị hạ quyền
+ * thì đăng nhập lại vẫn vào được mục quản trị. Không có biến này thì không ai
+ * được ưu tiên, và người đầu tiên của nhóm vẫn thành admin như cũ.
+ */
+function isOwnerEmail(email) {
+  const list = String(process.env.ADMIN_EMAILS || '')
+    .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return Boolean(email) && list.includes(String(email).trim().toLowerCase());
+}
+
 async function issue(coll, doc) {
   await coll.updateOne({ _id: doc._id }, { $set: { lastLoginAt: new Date().toISOString() } });
   return {
@@ -76,7 +88,7 @@ export default handler(async (req, res) => {
       name: String(payload.name || '').trim() || username,
       email: String(payload.email || '').trim().toLowerCase() || undefined,
       password: hashPassword(payload.password),
-      role: count === 0 ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
+      role: (isOwnerEmail(payload.email) || count === 0) ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
       provider: 'password',
       active: true,
       createdAt: now,
@@ -117,25 +129,27 @@ export default handler(async (req, res) => {
 
     if (doc) {
       if (doc.active === false) throw new HttpError(403, 'Tài khoản đang bị khóa');
-      await coll.updateOne({ _id: doc._id }, {
-        $set: {
-          googleSub: profile.sub,
-          email: profile.email,
-          name: doc.name || profile.name,
-          updatedAt: now,
-        },
-      });
-      doc = { ...doc, googleSub: profile.sub, email: profile.email };
+      const patch = {
+        googleSub: profile.sub,
+        email: profile.email,
+        name: doc.name || profile.name,
+        updatedAt: now,
+      };
+      if (isOwnerEmail(profile.email) && doc.role !== 'admin') patch.role = 'admin';
+      await coll.updateOne({ _id: doc._id }, { $set: patch });
+      doc = { ...doc, ...patch };
       res.status(200).json(await issue(coll, doc));
       return;
     }
 
+    const owner = isOwnerEmail(profile.email);
     const count = await coll.countDocuments({ _ws: ws });
     const required = joinCodeFor(ws);
-    if (count > 0 && required && String(payload.joinCode || '').trim() !== required) {
+    // Chủ hệ thống vào thẳng, không cần mã mời.
+    if (!owner && count > 0 && required && String(payload.joinCode || '').trim() !== required) {
       throw new HttpError(403, 'Tài khoản Google này chưa có trong nhóm. Cần mã mời, hoặc nhờ quản trị thêm trước.');
     }
-    if (count > 0 && !required && process.env.GOOGLE_OPEN_SIGNUP !== '1') {
+    if (!owner && count > 0 && !required && process.env.GOOGLE_OPEN_SIGNUP !== '1') {
       throw new HttpError(403, 'Nhóm này không cho tự đăng ký bằng Google. Nhờ quản trị thêm tài khoản giúp.');
     }
 
@@ -146,7 +160,7 @@ export default handler(async (req, res) => {
       email: profile.email,
       googleSub: profile.sub,
       name: profile.name || profile.email,
-      role: count === 0 ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
+      role: (owner || count === 0) ? 'admin' : (process.env.DEFAULT_ROLE || 'staff'),
       provider: 'google',
       active: true,
       createdAt: now,

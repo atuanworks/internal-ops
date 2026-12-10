@@ -119,6 +119,7 @@ function afterSignIn() {
   registry.go('', { replace: true });
   startSync();
   paintSync();
+  auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });
 }
 
 function gate() {
@@ -154,9 +155,13 @@ function boot() {
 
   paintHeader();
 
+  // Gắn bộ định tuyến trước, kể cả khi màn hình đăng nhập đang che:
+  // đăng nhập xong là bấm chuyển màn hình được ngay.
+  registry.start({ paint: false });
+
   if (!gate()) return;
 
-  registry.start();
+  registry.render();
   startSync();
   paintSync();
   auth.refresh().then(user => { if (user) { paintHeader(); registry.renderNav(); } });

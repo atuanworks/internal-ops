@@ -1,12 +1,12 @@
 // Trang chủ: chọn chức năng. Mỗi ô là một app đã khai báo trong modules/index.js.
 
-import { el } from '../../core/util.js';
+import { el, mount } from '../../core/util.js';
 import * as auth from '../../core/auth.js';
 
 export function renderHome({ view, apps, ctx, go }) {
   const me = auth.user();
 
-  view.append(
+  mount(view,
     el('header', { class: 'home-head' }, [
       el('h2', { class: 'home-hello', text: me?.name ? `Chào ${me.name}` : 'Chào bạn' }),
       el('p', { class: 'muted', text: apps.length

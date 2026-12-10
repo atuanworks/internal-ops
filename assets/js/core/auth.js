@@ -9,6 +9,11 @@ import { request, api, ApiError } from './api.js';
 import { emit } from './bus.js';
 
 export const ROLES = ['admin', 'manager', 'staff'];
+
+/** Mã nhóm hiện hành: máy chủ quyết định, người dùng không phải gõ. */
+export function workspace() {
+  return (config.get('workspace') || 'main').trim().toLowerCase();
+}
 export const RANK = { admin: 3, manager: 2, staff: 1 };
 export const ROLE_LABEL = {
   admin: 'Quản trị',
@@ -64,9 +69,17 @@ export function serverConfig({ force = false } = {}) {
   if (force || !serverConfigPromise) {
     serverConfigPromise = api.config()
       .then(res => {
+        const patch = {};
         if (res?.google?.clientId && res.google.clientId !== config.get('googleClientId')) {
-          config.set({ googleClientId: res.google.clientId });
+          patch.googleClientId = res.google.clientId;
         }
+        if (res?.workspace && res.workspace !== config.get('workspace')) {
+          patch.workspace = res.workspace;
+        }
+        if (res?.orgName && res.orgName !== config.get('orgName')) {
+          patch.orgName = res.orgName;
+        }
+        if (Object.keys(patch).length) config.set(patch);
         return res;
       })
       .catch(err => { serverConfigPromise = null; throw err; });

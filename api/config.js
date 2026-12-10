@@ -8,6 +8,9 @@ export default handler(async (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   res.status(200).json({
     orgName: process.env.ORG_NAME || '',
+    // Một lần triển khai phục vụ một đơn vị, nên mã nhóm do máy chủ quyết định.
+    // Người đăng nhập không phải gõ, và cũng không gõ nhầm sang nhóm khác.
+    workspace: (process.env.WORKSPACE || 'main').trim().toLowerCase(),
     google: {
       enabled: googleEnabled(),
       clientId: process.env.GOOGLE_CLIENT_ID || '',

@@ -32,13 +32,15 @@ export function showLogin({ onDone } = {}) {
 
   let mode = 'login';   // login | register
 
-  const wsIn   = el('input', { class: 'input', value: config.get('workspace') || '', placeholder: '451ntt', spellcheck: 'false', autocapitalize: 'off' });
   const userIn = el('input', { class: 'input', placeholder: 'tenban', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off' });
   const passIn = el('input', { class: 'input', type: 'password', placeholder: '••••••', autocomplete: 'current-password' });
   const nameIn = el('input', { class: 'input', placeholder: 'Họ tên hiển thị', autocomplete: 'name' });
   const codeIn = el('input', { class: 'input', placeholder: 'Mã mời (nếu có)', spellcheck: 'false' });
   const mailIn = el('input', { class: 'input', type: 'email', placeholder: 'ten@congty.com', autocomplete: 'email', spellcheck: 'false' });
   const apiIn  = el('input', { class: 'input', value: config.get('apiBase') || '', placeholder: 'https://ten-api.vercel.app', spellcheck: 'false' });
+  // Mã nhóm do máy chủ quyết định. Chỉ hiện trong phần nâng cao, cho trường
+  // hợp hiếm là một máy chủ phục vụ nhiều chi nhánh.
+  const wsIn   = el('input', { class: 'input', value: config.get('workspace') || '', placeholder: 'tự lấy từ máy chủ', spellcheck: 'false', autocapitalize: 'off' });
 
   const errBox = el('div', { class: 'banner bad', hidden: true }, [
     el('i', { class: 'ph ph-warning-octagon' }), el('span', { text: '' }),
@@ -60,7 +62,9 @@ export function showLogin({ onDone } = {}) {
     submit.textContent = 'Đang xử lý...';
     try {
       config.set({ apiBase: apiIn.value.trim() });
-      const workspace = wsIn.value.trim().toLowerCase();
+      const typed = wsIn.value.trim().toLowerCase();
+      if (typed && typed !== config.get('workspace')) config.set({ workspace: typed });
+      const workspace = auth.workspace();
       if (mode === 'register') {
         await auth.register({
           workspace, username: userIn.value.trim().toLowerCase(),
@@ -108,7 +112,6 @@ export function showLogin({ onDone } = {}) {
   } }, ['Chưa có tài khoản? Tạo mới']);
 
   form.append(
-    fieldRow('Mã nhóm', wsIn, 'Cùng mã nhóm thì cùng dữ liệu. Ví dụ: 451ntt'),
     fieldRow('Tên đăng nhập', userIn),
     fieldRow('Mật khẩu', passIn),
     extra,
@@ -130,8 +133,9 @@ export function showLogin({ onDone } = {}) {
       el('div', { class: 'auth-sep' }, [el('span', { text: 'hoặc' })]),
       googleSlot,
       el('details', { class: 'auth-advanced' }, [
-        el('summary', { text: 'Địa chỉ máy chủ' }),
-        fieldRow('API', apiIn, 'Địa chỉ đã triển khai backend. Để trống nếu chỉ dùng một mình trên máy này.'),
+        el('summary', { text: 'Thiết lập nâng cao' }),
+        fieldRow('Địa chỉ máy chủ', apiIn, 'Để trống nếu chỉ dùng một mình trên máy này.'),
+        fieldRow('Mã nhóm', wsIn, 'Thường không phải điền: web tự lấy từ máy chủ. Chỉ sửa khi một máy chủ phục vụ nhiều chi nhánh.'),
         el('button', { class: 'btn btn-block', type: 'button', onclick: () => {
           config.set({ apiBase: '' });
           hideLogin(); onDone?.();
@@ -142,10 +146,10 @@ export function showLogin({ onDone } = {}) {
   );
 
   paintFields();
-  setupGoogle(googleSlot, { getWorkspace: () => wsIn.value.trim().toLowerCase(), getCode: () => codeIn.value.trim(), onDone, showErr });
+  setupGoogle(googleSlot, { getCode: () => codeIn.value.trim(), onDone, showErr });
 }
 
-async function setupGoogle(slot, { getWorkspace, getCode, onDone, showErr }) {
+async function setupGoogle(slot, { getCode, onDone, showErr }) {
   const note = (text) => {
     clear(slot);
     slot.append(el('p', { class: 'muted small', style: 'text-align:center;margin:0', text }));
@@ -175,8 +179,7 @@ async function setupGoogle(slot, { getWorkspace, getCode, onDone, showErr }) {
   }
 
   const signIn = async (credential) => {
-    const workspace = getWorkspace();
-    if (!workspace) { showErr('Điền Mã nhóm trước khi đăng nhập bằng Google'); return; }
+    const workspace = auth.workspace();
     try {
       await auth.loginWithGoogle({ workspace, idToken: credential, joinCode: getCode() });
       hideLogin();
@@ -200,8 +203,7 @@ async function setupGoogle(slot, { getWorkspace, getCode, onDone, showErr }) {
       theme: 'outline', size: 'large', shape: 'rectangular',
       text: 'signin_with', locale: 'vi', width: 320,
     });
-    // One Tap: chỉ gợi ý khi đã biết mã nhóm, để khỏi bấm nhiều bước.
-    if (getWorkspace()) google.accounts.id.prompt();
+    google.accounts.id.prompt();
   } catch (err) {
     note('Google Client ID chưa đúng hoặc tên miền chưa được cho phép trong Google Cloud.');
   }

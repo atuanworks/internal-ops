@@ -121,6 +121,19 @@ export function el(tag, attrs = {}, children = []) {
   return node;
 }
 
+/**
+ * Gắn các nút con vào `host`, bỏ qua null và false.
+ * Dùng thay cho host.append(...) vì append() của trình duyệt biến null thành
+ * chữ "null" hiện ra màn hình.
+ */
+export function mount(host, ...nodes) {
+  for (const node of nodes.flat(Infinity)) {
+    if (node === null || node === undefined || node === false || node === '') continue;
+    host.append(node instanceof Node ? node : document.createTextNode(String(node)));
+  }
+  return host;
+}
+
 export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
 
 export function download(filename, blob) {

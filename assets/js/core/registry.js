@@ -72,7 +72,9 @@ function parseHash() {
 export function go(path = '', { params, replace = false } = {}) {
   const qs = params && Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '';
   const url = `#/${String(path).replace(/^\/+/, '')}${qs}`;
-  if (replace) { history.replaceState(null, '', url); render(); }
+  // Gán location.hash bằng đúng giá trị cũ thì trình duyệt không bắn hashchange,
+  // màn hình sẽ đứng im. Trường hợp đó phải tự vẽ lại.
+  if (replace || location.hash === url) { history.replaceState(null, '', url); render(); }
   else location.hash = url;
 }
 
@@ -232,11 +234,21 @@ export function renderNav() {
   }
 }
 
-export function start() {
-  addEventListener('hashchange', render);
-  on('store:changed', () => renderNav());
-  on('auth:changed', () => render());
-  render();
+let listening = false;
+
+/**
+ * Bật bộ định tuyến. Gọi được nhiều lần: chỉ gắn sự kiện ở lần đầu.
+ * Phải gọi kể cả khi chưa đăng nhập, nếu không thì người đăng nhập xong
+ * bấm gì cũng không chuyển màn hình.
+ */
+export function start({ paint = true } = {}) {
+  if (!listening) {
+    listening = true;
+    addEventListener('hashchange', render);
+    on('store:changed', () => renderNav());
+    on('auth:changed', () => render());
+  }
+  if (paint) render();
 }
 
 export function current() { return { app: currentApp, screen: currentScreen }; }
