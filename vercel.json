@@ -1,7 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
   "functions": {
-    "api/*.js": { "runtime": "@vercel/node@5", "maxDuration": 15 }
+    "api/*.js": { "maxDuration": 15 }
   },
   "headers": [
     {

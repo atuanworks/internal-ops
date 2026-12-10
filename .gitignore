@@ -9,3 +9,5 @@ client_secret*.json
 *credentials*.json
 *.pem
 *.key
+.vercel
+.env*
