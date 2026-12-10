@@ -27,9 +27,7 @@ const argValue = (name) => {
   return eq >= 0 ? args[i].slice(eq + 1) : (args[i + 1] ?? null);
 };
 const PORT = Number(argValue('--port') || process.env.PORT || 4173);
-// Trên Render (biến RENDER=true do Render tự đặt) phải mở 0.0.0.0, không thì
-// Render không vào được cổng và deploy báo "no open ports detected".
-const HOST = argValue('--host') || process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
+const HOST = argValue('--host') || process.env.HOST || '127.0.0.1';
 
 /* ---------- Database ---------- */
 let memoryServer = null;

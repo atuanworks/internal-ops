@@ -69,12 +69,14 @@ git push -u origin main
 Repo → **Settings → Pages → Branch: main / root → Save**.
 Link có dạng `https://TEN.github.io/kiem-ke/`.
 
-> Để cả frontend trên Vercel luôn cũng được: `vercel --prod` là xong, khi đó web
-> và API cùng tên miền, khỏi lo CORS.
+> Cách đang dùng: cả web và API cùng trên Vercel (`vercel --prod`), region
+> `sin1`. Bản chạy thật: https://kiemke-web-five.vercel.app
 
 ### 2.4. Nối hai bên
 
-Mở web → **Cài đặt** → điền **Địa chỉ máy chủ** = link Vercel → **Thử kết nối**.
+Web và API cùng trên Vercel thì **không cần điền gì**: app tự dùng tên miền đang
+mở. Chỉ khi web để chỗ khác (GitHub Pages) mới vào **Cài đặt** → điền **Địa chỉ
+máy chủ** = link Vercel → **Thử kết nối**.
 Người đầu tiên đăng ký sẽ thành **Quản trị** của nhóm.
 
 ### 2.5. Đăng nhập Google (tùy chọn)
@@ -262,9 +264,8 @@ Nạp đúng phải ra **28 mã, tổng sổ sách 2.868**.
 
 - Chưa thử trên iPhone thật, chỉ thử trên trình duyệt máy tính thu nhỏ.
 - Chưa có kiểm thử tự động.
-- Chưa triển khai lên Vercel và MongoDB thật. Phần mật khẩu, token, vai trò và
-  xác thực token Google đã có kiểm thử chạy được (`npm test`); phần đọc ghi
-  MongoDB thì mới kiểm tra bằng đọc mã. Deploy xong nhớ mở `/api/health`.
+- Đã chạy thật trên Vercel + MongoDB Atlas. Deploy xong nhớ mở `/api/health`,
+  phải thấy `"db":"ok"`.
 - Luồng bấm nút Google thật chưa thử được vì cần Client ID thật.
 - Dữ liệu đã đồng bộ lên MongoDB **không** tự xóa sau 5 ngày; mốc 5 ngày chỉ áp
   dụng cho dữ liệu trên máy. Đổi hoặc tắt trong Cài đặt.
