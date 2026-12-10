@@ -219,12 +219,19 @@ function mount({ view, params }) {
     const filteredPool = applyStatusFilter(allRows, sameNames);
     let rows = st.searchItems(query, { limit: Infinity, rows: filteredPool });
 
-    // Giữ thứ tự đang hiện để các dòng khác không nhảy lung tung. Riêng món
-    // vừa nhập thì sinkToEnd() đã đẩy nó xuống cuối, món chưa kiểm nổi lên trên.
+    // Giữ thứ tự đang hiện để các dòng khác không nhảy lung tung, nhưng món
+    // đã kiểm (ai nhập cũng vậy, kể cả máy khác vừa đồng bộ về) luôn nằm dưới
+    // mọi món chưa kiểm, theo thứ tự nhập. Món chưa kiểm giữ nguyên chỗ.
     // Thứ tự xếp lại từ đầu khi tìm kiếm, đổi bộ lọc hoặc mở lại màn hình.
     if (!reorder && frozenOrder) {
       const pos = new Map(frozenOrder.map((c, i) => [c, i]));
-      rows = rows.slice().sort((a, b) => (pos.get(a.code) ?? 1e9) - (pos.get(b.code) ?? 1e9));
+      const at = (r) => pos.get(r.code) ?? 1e9;
+      rows = rows.slice().sort((a, b) => {
+        const da = a.entries > 0, db = b.entries > 0;
+        if (da !== db) return da ? 1 : -1;
+        if (!da) return at(a) - at(b);
+        return String(a.lastAt || '').localeCompare(String(b.lastAt || '')) || at(a) - at(b);
+      });
     }
     const total = rows.length;
     rows = rows.slice(0, LIST_LIMIT);
