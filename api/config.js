@@ -14,10 +14,8 @@ export default handler(async (req, res) => {
     google: {
       enabled: googleEnabled(),
       clientId: process.env.GOOGLE_CLIENT_ID || '',
-      openSignup: process.env.GOOGLE_OPEN_SIGNUP === '1',
       domains: (process.env.GOOGLE_ALLOWED_DOMAINS || '').split(',').map(s => s.trim()).filter(Boolean),
     },
-    joinCodeRequired: Boolean(process.env.JOIN_CODES),
     keyAuth: process.env.ALLOW_KEY_AUTH === '1',
   });
 });

@@ -1,6 +1,6 @@
-// Người tự vào (mã mời / Google) phải chờ quản trị duyệt, và chỉ thấy chi nhánh
-// được xếp. Cần database TRỐNG và JOIN_CODES=main:mamoi:
-//   JOIN_CODES=main:mamoi PORT=4180 node dev-server.mjs   rồi   npm run test:pending
+// Người tự vào (tự đăng ký / Google) phải chờ quản trị duyệt, và chỉ thấy chi nhánh
+// được xếp. Cần database TRỐNG:
+//   PORT=4180 node dev-server.mjs   rồi   npm run test:pending
 import crypto from 'node:crypto';
 const API = process.env.API || 'http://localhost:4180/api', PW = crypto.randomBytes(8).toString('hex');
 const call = async (p, b, t) => (await fetch(API + p, { method: 'POST', headers: { 'content-type': 'application/json', ...(t ? { authorization: `Bearer ${t}` } : {}) }, body: JSON.stringify(b) })).json();
@@ -14,7 +14,7 @@ await call('/sync', { changes: {
 } }, A);
 
 const reg = await call('/auth', { action: 'register', workspace: 'main', username: 'tuvao1', name: 'Tự vào', password: PW, joinCode: 'mamoi' });
-ok(reg.token && reg.user?.pending === true, 'người tự vào bằng mã mời ở trạng thái chờ duyệt');
+ok(reg.token && reg.user?.pending === true, 'người tự đăng ký ở trạng thái chờ duyệt');
 const S = reg.token;
 const me = await call('/auth', { action: 'me' }, S);
 ok(me.user?.pending === true, 'người chờ duyệt vẫn hỏi được trạng thái của mình');

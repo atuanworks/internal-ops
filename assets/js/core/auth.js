@@ -110,8 +110,8 @@ export function serverConfig({ force = false } = {}) {
   return serverConfigPromise;
 }
 
-export async function register({ workspace, username, password, name, email, joinCode }) {
-  const res = await post({ action: 'register', workspace, username, password, name, email, joinCode });
+export async function register({ workspace, username, password, name, email }) {
+  const res = await post({ action: 'register', workspace, username, password, name, email });
   save(res);
   return res;
 }
@@ -122,8 +122,8 @@ export async function login({ workspace, username, password }) {
   return res;
 }
 
-export async function loginWithGoogle({ workspace, idToken, joinCode }) {
-  const res = await post({ action: 'google', workspace, idToken, joinCode });
+export async function loginWithGoogle({ workspace, idToken }) {
+  const res = await post({ action: 'google', workspace, idToken });
   save(res);
   return res;
 }

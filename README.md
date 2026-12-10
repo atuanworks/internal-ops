@@ -47,12 +47,10 @@ Vào Vercel → Project → **Settings → Environment Variables**, điền:
 | `MONGODB_DB` | không | `quanly` |
 | `AUTH_SECRET` | có | chuỗi ngẫu nhiên ≥ 24 ký tự (`openssl rand -hex 32`) |
 | `ALLOWED_ORIGINS` | nên có | `https://TEN.github.io` |
-| `JOIN_CODES` | nên có | `451ntt:ma-moi-nhan-vien` |
 | `DEFAULT_ROLE` | không | `staff` (mặc định) |
 | `WRITE_POLICY` | không | `items:manager,counts:staff` |
 | `GOOGLE_CLIENT_ID` | nếu dùng Google | `...apps.googleusercontent.com` |
 | `GOOGLE_ALLOWED_DOMAINS` | không | `congty.com` |
-| `GOOGLE_OPEN_SIGNUP` | không | `1` cho phép mọi tài khoản Google tự vào |
 | `ORG_NAME` | không | `Nhà hàng 451 NTT` |
 | `ALLOW_KEY_AUTH` | không | `1` chỉ khi chưa có tài khoản nào |
 
@@ -88,10 +86,9 @@ Người đầu tiên đăng ký sẽ thành **Quản trị** của nhóm.
    Không cần điền *redirect URI*: cách đăng nhập này không chuyển trang.
 3. Copy **Client ID** → dán vào biến `GOOGLE_CLIENT_ID` trên Vercel.
    Web tự lấy về qua `/api/config`, **không phải đi dán vào từng máy**.
-4. Chọn cách cho người mới vào nhóm:
-   - `JOIN_CODES="451ntt:ma-moi"` → ai có mã mời thì tự vào được.
-   - `GOOGLE_OPEN_SIGNUP="1"` → cứ có tài khoản Google hợp lệ là vào được.
-   - Không đặt gì cả → chỉ quản trị thêm tài khoản mới, an toàn nhất.
+4. Người mới tự vào (Google hoặc tự tạo tài khoản) đều nằm ở **danh sách chờ
+   duyệt** trong màn hình Người dùng. Quản trị duyệt, chọn quyền và chi nhánh
+   thì họ mới thấy dữ liệu. Email trong `ADMIN_EMAILS` vào thẳng quyền quản trị.
 5. Muốn chặn theo công ty: `GOOGLE_ALLOWED_DOMAINS="congty.com"`.
 
 **Gộp tài khoản theo email.** Ai đã có tài khoản mật khẩu, nếu trong hồ sơ có

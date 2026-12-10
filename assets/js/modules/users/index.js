@@ -209,7 +209,7 @@ function mount({ view }) {
           avatar(u, { size: 34 }),
           el('div', {}, [
             el('b', { text: u.name }),
-            el('div', { class: 'small muted', text: `${u.email || u.username} · ${u.provider === 'google' ? 'Google' : 'Mã mời'} · ${fmtDateTime(u.createdAt)}` }),
+            el('div', { class: 'small muted', text: `${u.email || u.username} · ${u.provider === 'google' ? 'Google' : 'Tự đăng ký'} · ${fmtDateTime(u.createdAt)}` }),
           ]),
         ]),
         roleSel, branchSel, okBtn, noBtn,

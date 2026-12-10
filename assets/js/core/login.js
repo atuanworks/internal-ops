@@ -35,7 +35,6 @@ export function showLogin({ onDone } = {}) {
   const userIn = el('input', { class: 'input', placeholder: 'tenban', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off' });
   const passIn = el('input', { class: 'input', type: 'password', placeholder: '••••••', autocomplete: 'current-password' });
   const nameIn = el('input', { class: 'input', placeholder: 'Họ tên hiển thị', autocomplete: 'name' });
-  const codeIn = el('input', { class: 'input', placeholder: 'Mã mời (nếu có)', spellcheck: 'false' });
   const mailIn = el('input', { class: 'input', type: 'email', placeholder: 'ten@congty.com', autocomplete: 'email', spellcheck: 'false' });
 
   const errBox = el('div', { class: 'banner bad', hidden: true }, [
@@ -62,7 +61,7 @@ export function showLogin({ onDone } = {}) {
         await auth.register({
           workspace, username: userIn.value.trim().toLowerCase(),
           password: passIn.value, name: nameIn.value.trim(),
-          email: mailIn.value.trim().toLowerCase(), joinCode: codeIn.value.trim(),
+          email: mailIn.value.trim().toLowerCase(),
         });
       } else {
         await auth.login({ workspace, username: userIn.value.trim().toLowerCase(), password: passIn.value });
@@ -93,7 +92,6 @@ export function showLogin({ onDone } = {}) {
       extra.append(
         fieldRow('Họ tên', nameIn, 'Tên này hiện cạnh từng lần nhập số.'),
         fieldRow('Email (không bắt buộc)', mailIn, 'Điền đúng email Google thì sau này bấm nút Google là vào thẳng tài khoản này.'),
-        fieldRow('Mã mời', codeIn, 'Người đầu tiên của nhóm không cần mã. Người sau xin mã từ quản trị.'),
       );
     }
   }
@@ -135,10 +133,10 @@ export function showLogin({ onDone } = {}) {
   );
 
   paintFields();
-  setupGoogle(googleSlot, { getCode: () => codeIn.value.trim(), onDone, showErr });
+  setupGoogle(googleSlot, { onDone, showErr });
 }
 
-async function setupGoogle(slot, { getCode, onDone, showErr }) {
+async function setupGoogle(slot, { onDone, showErr }) {
   const note = (text) => {
     clear(slot);
     slot.append(el('p', { class: 'muted small', style: 'text-align:center;margin:0', text }));
@@ -169,7 +167,7 @@ async function setupGoogle(slot, { getCode, onDone, showErr }) {
   const signIn = async (credential) => {
     const workspace = auth.workspace();
     try {
-      await auth.loginWithGoogle({ workspace, idToken: credential, joinCode: getCode() });
+      await auth.loginWithGoogle({ workspace, idToken: credential });
       hideLogin();
       onDone?.();
     } catch (err) {

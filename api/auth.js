@@ -1,7 +1,8 @@
 // Auth endpoint. POST /api/auth with { action, ... }
-//   register  { workspace, joinCode, username, password, name }
+//   register  { workspace, username, password, name }
 //   login     { workspace, username, password }
-//   google    { workspace, joinCode?, idToken }
+//   google    { workspace, idToken }
+// Ai tự vào (trừ người đầu tiên và ADMIN_EMAILS) đều nằm chờ quản trị duyệt.
 //   me        (Bearer token)
 //   users     (Bearer, admin) -> danh sách người dùng
 //   setRole   (Bearer, admin) { id, role }
@@ -17,16 +18,6 @@ import { getPerms, setPerms, allowed } from './_perms.js';
 
 const WS_RE = /^[a-z0-9][a-z0-9_-]{1,30}$/;
 const USER_RE = /^[a-z0-9][a-z0-9._-]{2,30}$/;
-
-function joinCodeFor(workspace) {
-  // JOIN_CODES=451ntt:ma-moi,khac:ma-khac   (ai có mã này mới tạo được tài khoản)
-  const table = new Map();
-  for (const pair of (process.env.JOIN_CODES || '').split(',').map(s => s.trim()).filter(Boolean)) {
-    const i = pair.indexOf(':');
-    if (i > 0) table.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
-  }
-  return table.get(workspace) ?? null;
-}
 
 function checkWorkspace(value) {
   const ws = String(value || '').trim().toLowerCase();
@@ -82,13 +73,8 @@ export default handler(async (req, res) => {
       throw new HttpError(400, 'Tên đăng nhập từ 3 ký tự, chỉ gồm chữ thường, số, dấu chấm, gạch');
     }
 
+    // Người đầu tiên mở nhóm thành quản trị. Người sau vào danh sách chờ duyệt.
     const count = await coll.countDocuments({ _ws: ws });
-    const required = joinCodeFor(ws);
-    // Người đầu tiên mở nhóm, không cần mã. Người sau phải có mã mời.
-    if (count > 0) {
-      if (!required) throw new HttpError(403, 'Nhóm này không cho tự đăng ký. Nhờ quản trị tạo tài khoản giúp.');
-      if (String(payload.joinCode || '').trim() !== required) throw new HttpError(403, 'Mã mời không đúng');
-    }
 
     const exists = await coll.findOne({ _ws: ws, username });
     if (exists) throw new HttpError(409, 'Tên đăng nhập này đã có người dùng');
@@ -160,15 +146,8 @@ export default handler(async (req, res) => {
     }
 
     const owner = isOwnerEmail(profile.email);
+    // Chủ hệ thống vào thẳng. Người khác được tạo tài khoản rồi chờ quản trị duyệt.
     const count = await coll.countDocuments({ _ws: ws });
-    const required = joinCodeFor(ws);
-    // Chủ hệ thống vào thẳng, không cần mã mời.
-    if (!owner && count > 0 && required && String(payload.joinCode || '').trim() !== required) {
-      throw new HttpError(403, 'Tài khoản Google này chưa có trong nhóm. Cần mã mời, hoặc nhờ quản trị thêm trước.');
-    }
-    if (!owner && count > 0 && !required && process.env.GOOGLE_OPEN_SIGNUP !== '1') {
-      throw new HttpError(403, 'Nhóm này không cho tự đăng ký bằng Google. Nhờ quản trị thêm tài khoản giúp.');
-    }
 
     doc = {
       _id: `${ws}:u_g_${profile.sub}`,
