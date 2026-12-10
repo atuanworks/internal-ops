@@ -640,16 +640,25 @@ function mount({ view, params }) {
     });
 
     const saveBtn = el('button', { class: 'qs-save', type: 'button' });
+    // Một nút lưu cho cả số đếm, số hư và ghi chú. Chữ trên nút nói rõ sẽ lưu gì:
+    // "Lưu 3", "Lưu 2 hư", "Lưu 3 + 2 hư", "Trừ 1", "Lưu ghi chú".
     const paintSave = () => {
       const v = n(okIn.value, 0);
+      const h = n(dmgIn.value, 0);
+      const phan = [];
+      if (v) phan.push(v < 0 ? `Trừ ${fmt(-v)}` : `Lưu ${fmt(v)}`);
+      if (h) phan.push(`${phan.length ? '' : 'Lưu '}${fmt(h)} hư`);
+      const nhan = phan.length ? phan.join(' + ') : (noteIn.value.trim() ? 'Lưu ghi chú' : 'Nhập số để lưu');
       clear(saveBtn);
-      saveBtn.classList.toggle('is-minus', v < 0);
+      saveBtn.classList.toggle('is-minus', v < 0 && !h);
+      saveBtn.classList.toggle('is-empty', !v && !h && !noteIn.value.trim());
       saveBtn.append(
-        el('i', { class: `ph-bold ${v < 0 ? 'ph-minus' : 'ph-check'}` }),
-        el('span', { text: v < 0 ? `Trừ ${fmt(-v)}` : `Lưu ${fmt(v)}` }),
+        el('i', { class: `ph-bold ${v < 0 && !h ? 'ph-minus' : 'ph-check'}` }),
+        el('span', { text: nhan }),
       );
     };
-    const reset = () => { okIn.value = '1'; dmgIn.value = ''; noteIn.value = ''; paintSave(); };
+    let okDaSua = false;   // người dùng đã tự chỉnh ô số đếm chưa
+    const reset = () => { okIn.value = '1'; dmgIn.value = ''; noteIn.value = ''; okDaSua = false; paintSave(); };
 
     const saveSingle = ({ ok, dmg, note }) => {
       if (!st.addCount(row.code, { ok, damaged: dmg, note })) return;
@@ -678,13 +687,20 @@ function mount({ view, params }) {
       saveSingle({ ok, dmg, note });
     };
     saveBtn.addEventListener('click', submit);
-    okIn.addEventListener('input', paintSave);
+    okIn.addEventListener('input', () => { okDaSua = true; paintSave(); });
+    // Gõ số hư mà chưa đụng ô số đếm (vẫn là 1 mặc định): hiểu là chỉ ghi hàng hư,
+    // nên ô số đếm về 0, khỏi ghi nhầm thêm 1 cái đủ.
+    dmgIn.addEventListener('input', () => {
+      if (!okDaSua && n(dmgIn.value, 0) > 0 && okIn.value === '1') okIn.value = '0';
+      paintSave();
+    });
+    noteIn.addEventListener('input', paintSave);
     for (const i of [okIn, dmgIn, noteIn]) {
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     }
     paintSave();
 
-    const step = (d) => { okIn.value = String(n(okIn.value, 0) + d); paintSave(); };
+    const step = (d) => { okDaSua = true; okIn.value = String(n(okIn.value, 0) + d); paintSave(); };
 
     /* ----- phần chính ----- */
     const head = el('header', { class: 'qs-head' }, [
@@ -721,7 +737,7 @@ function mount({ view, params }) {
       el('div', { class: 'qs-go' }, [
         remaining > 0 ? el('button', {
           class: 'qs-full', type: 'button', title: `Nhập ${fmt(remaining)} cho khớp sổ sách`,
-          onclick: () => { okIn.value = String(remaining); paintSave(); submit(); },
+          onclick: () => { okDaSua = true; okIn.value = String(remaining); paintSave(); submit(); },
         }, [el('span', { text: 'Đủ' }), el('b', { class: 'num', text: `+${fmt(remaining)}` })]) : null,
         saveBtn,
       ]),

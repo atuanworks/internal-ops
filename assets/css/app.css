@@ -3664,6 +3664,7 @@ body.inv-drawer-open { overflow: hidden; }
 .qs-save { flex: 1; background: var(--a-600); color: #fff; }
 .qs-save:active { filter: brightness(.94); }
 .qs-save.is-minus { background: var(--c-low); }
+.qs-save.is-empty { background: var(--surface-2); color: var(--fg-muted); }
 .qs-full {
   flex: 0 0 auto; padding: 0 18px; background: var(--surface-2); color: var(--fg);
   border: 1px solid var(--line-soft); font-size: 15px; font-weight: 600;
