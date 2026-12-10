@@ -1,0 +1,17 @@
+{
+  "name": "quanly-noibo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web quản lý nội bộ: kiểm kê tài sản, danh mục, báo cáo, biên bản chốt. Frontend tĩnh, backend serverless + MongoDB.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "vercel dev",
+    "web": "npx --yes serve . -l 4173",
+    "check": "for f in api/*.js assets/js/**/*.js; do node --check \"$f\"; done",
+    "test": "node test/auth.test.mjs && node test/google-token.test.mjs"
+  },
+  "dependencies": {
+    "mongodb": "^6.12.0"
+  }
+}

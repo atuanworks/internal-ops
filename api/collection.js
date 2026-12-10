@@ -1,0 +1,73 @@
+// Generic CRUD for one collection. Works for every feature, present and future.
+//   GET    /api/collection?name=items        -> { records: [...] }
+//   POST   /api/collection?name=items        { records: [...] }  upsert
+//   DELETE /api/collection?name=items        { ids: [...] }      hard delete
+
+import { handler, getDb, auth, safeName, body, clean, unclean, ensureIndexes, assertWrite, HttpError } from './_lib.js';
+
+const MAX_BATCH = 2000;
+
+export default handler(async (req, res) => {
+  const { workspace, user } = await auth(req);
+  const name = safeName(new URL(req.url, 'http://x').searchParams.get('name'));
+  const db = await getDb();
+  const coll = db.collection(name);
+  await ensureIndexes(db, name);
+
+  if (req.method === 'GET') {
+    const docs = await coll.find({ _ws: workspace }).limit(20000).toArray();
+    res.status(200).json({ records: docs.map(unclean), count: docs.length });
+    return;
+  }
+
+  if (req.method === 'POST') {
+    assertWrite(user, name);
+    const payload = await body(req);
+    const records = Array.isArray(payload.records) ? payload.records : [];
+    if (!records.length) { res.status(200).json({ upserted: 0 }); return; }
+    if (records.length > MAX_BATCH) throw new HttpError(413, `Gửi quá nhiều bản ghi một lúc (tối đa ${MAX_BATCH})`);
+
+    const ops = [];
+    for (const raw of records) {
+      const doc = clean(raw, workspace);
+      if (!doc) continue;
+      ops.push({
+        updateOne: {
+          filter: { _id: doc._id },
+          // Last write wins, and an older write never overwrites a newer one.
+          update: [{
+            $set: {
+              merged: {
+                $cond: [
+                  { $gt: ['$updatedAt', doc.updatedAt] },
+                  '$$ROOT',
+                  { $mergeObjects: ['$$ROOT', doc] },
+                ],
+              },
+            },
+          }, { $replaceRoot: { newRoot: '$merged' } }],
+          upsert: true,
+        },
+      });
+    }
+    if (!ops.length) { res.status(200).json({ upserted: 0 }); return; }
+    const out = await coll.bulkWrite(ops, { ordered: false });
+    res.status(200).json({
+      upserted: (out.upsertedCount || 0) + (out.modifiedCount || 0),
+      at: new Date().toISOString(),
+    });
+    return;
+  }
+
+  if (req.method === 'DELETE') {
+    assertWrite(user, name);
+    const payload = await body(req);
+    const ids = (Array.isArray(payload.ids) ? payload.ids : []).map(id => `${workspace}:${id}`);
+    if (!ids.length) { res.status(200).json({ deleted: 0 }); return; }
+    const out = await coll.deleteMany({ _id: { $in: ids }, _ws: workspace });
+    res.status(200).json({ deleted: out.deletedCount || 0 });
+    return;
+  }
+
+  throw new HttpError(405, 'Phương thức không được hỗ trợ');
+});

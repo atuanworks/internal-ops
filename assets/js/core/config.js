@@ -1,0 +1,66 @@
+// Runtime configuration. Everything here is editable from the Settings dialog
+// and persisted locally, so the same static build works for any branch.
+
+import * as db from './db.js';
+import { emit } from './bus.js';
+import { uid } from './util.js';
+
+const DEFAULTS = {
+  orgName: 'Quản lý nội bộ',
+  branch: '',
+  // Where the API lives. Empty = offline only (data stays on this device).
+  // Example: https://quanly-api.vercel.app
+  apiBase: '',
+  // Shared secret for the workspace. Everyone on the same key sees the same data.
+  workspace: '',
+  workspaceKey: '',
+  googleClientId: '',
+  // Who is counting. Stamped on every entry.
+  userName: '',
+  deviceId: '',
+  theme: 'auto',            // auto | light | dark
+  autoSync: true,
+  // Inventory module options
+  expireDays: 5,            // count entries older than this are dropped. 0 = keep forever
+};
+
+let state = { ...DEFAULTS, ...db.read('config', {}) };
+if (!state.deviceId) {
+  state.deviceId = uid('dev');
+  db.write('config', state);
+}
+
+export function all() { return { ...state }; }
+
+export function get(key) { return state[key]; }
+
+export function set(patch) {
+  const before = state;
+  state = { ...state, ...patch };
+  db.write('config', state);
+  emit('config:changed', { before, after: { ...state }, patch });
+  return { ...state };
+}
+
+export function reset() {
+  state = { ...DEFAULTS, deviceId: state.deviceId };
+  db.write('config', state);
+  emit('config:changed', { before: null, after: { ...state }, patch: state });
+}
+
+/**
+ * Shared mode = there is an API to talk to and a credential for it:
+ * a signed-in account (normal) or the bootstrap workspace key (fallback).
+ */
+export function isShared() {
+  if (!state.apiBase) return false;
+  const session = db.read('auth', null);
+  if (session?.token) return true;
+  return Boolean(state.workspace && state.workspaceKey);
+}
+
+export function whoami() {
+  return state.userName?.trim() || 'Chưa đặt tên';
+}
+
+export { DEFAULTS };

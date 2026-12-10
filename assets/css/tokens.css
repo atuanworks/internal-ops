@@ -1,0 +1,137 @@
+/* ============================================================
+   Design tokens. One palette, one radius scale, one accent.
+   Accent = teal 600. Status colours are semantic only.
+   ============================================================ */
+:root {
+  color-scheme: light dark;
+
+  /* Neutral ramp (cool stone) */
+  --n-0:  #ffffff;
+  --n-25: #fafafa;
+  --n-50: #f5f5f4;
+  --n-100:#ececeb;
+  --n-200:#dcdcd9;
+  --n-300:#bfbfbb;
+  --n-400:#979792;
+  --n-500:#74746f;
+  --n-600:#56564f;
+  --n-700:#403f3a;
+  --n-800:#2a2a26;
+  --n-900:#1b1b18;
+  --n-950:#121210;
+
+  /* Accent: teal. Single accent for the whole app. */
+  --a-50:  #e8f6f4;
+  --a-100: #c9eae6;
+  --a-300: #6ec4bb;
+  --a-500: #19877c;
+  --a-600: #0f6f66;
+  --a-700: #0b5a53;
+  --a-ink: #ffffff;
+
+  /* Semantic status (conveys real state, not decoration) */
+  --ok-bg:   #e6f4ea;  --ok-fg:   #1a6b33;  --ok-line: #9fd4b0;
+  --low-bg:  #fdeaea;  --low-fg:  #9c2a26;  --low-line:#f0b4b2;
+  --over-bg: #e9f1fb;  --over-fg: #1f5d9e;  --over-line:#b6d0ee;
+  --none-bg: #f1f1f0;  --none-fg: #56564f;  --none-line:#d8d8d4;
+  --dmg-bg:  #f3ecfa;  --dmg-fg:  #5c3a8c;  --dmg-line:#d3c2ec;
+  /* Chart fills. Checked with the dataviz palette validator:
+     worst adjacent pair dE 27.6 normal vision, 10.3 protan, all >= 3:1 on the
+     surface. Gray is the deliberate no-data slot, so it sits below the chroma
+     floor on purpose. */
+  --c-ok:   #16653a;
+  --c-low:  #d9655d;
+  --c-over: #2f6fb5;
+  --c-none: #8c8c86;
+  --c-dmg:  #6b4a9e;
+
+  /* Surfaces */
+  --bg:        var(--n-25);
+  --surface:   var(--n-0);
+  --surface-2: var(--n-50);
+  --line:      var(--n-200);
+  --line-soft: var(--n-100);
+  --fg:        var(--n-900);
+  --fg-muted:  var(--n-500);
+  --fg-faint:  var(--n-400);
+
+  /* One radius scale: inputs 8, panels 12, pills full */
+  --r-input: 8px;
+  --r-panel: 12px;
+  --r-pill: 999px;
+
+  /* Tinted shadows, never pure black */
+  --sh-1: 0 1px 2px rgb(27 27 24 / .06), 0 1px 1px rgb(27 27 24 / .04);
+  --sh-2: 0 4px 16px rgb(27 27 24 / .08), 0 1px 3px rgb(27 27 24 / .06);
+  --sh-3: 0 16px 48px rgb(27 27 24 / .16);
+
+  /* Type */
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-num: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  /* Layout */
+  --rail: 232px;
+  --topbar: 56px;
+  --tabbar: 62px;
+  --gutter: 16px;
+  --max: 1400px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:        var(--n-950);
+    --surface:   var(--n-900);
+    --surface-2: var(--n-800);
+    --line:      #33332e;
+    --line-soft: #262622;
+    --fg:        #f0f0ee;
+    --fg-muted:  #a5a5a0;
+    --fg-faint:  #7c7c77;
+
+    --a-500: #2aa79a;
+    --a-600: #38b8aa;
+    --a-700: #5ccdc0;
+    --a-ink: #06211f;
+    --a-50:  #10302d;
+    --a-100: #15423d;
+
+    --ok-bg:#15301f;  --ok-fg:#7fd09b;  --ok-line:#2c5c3c;
+    --low-bg:#3a1d1c;  --low-fg:#f0a3a0;  --low-line:#6d3230;
+    --over-bg:#13263c; --over-fg:#8cbaea;  --over-line:#24456b;
+    --none-bg:#262622; --none-fg:#a5a5a0;  --none-line:#3a3a34;
+    --dmg-bg:#2a2140;  --dmg-fg:#c3aae8;  --dmg-line:#453566;
+    --c-ok:#69cf8c; --c-low:#e2736b; --c-over:#6fa9e8; --c-none:#6f6f69; --c-dmg:#a98fe0;
+
+    --sh-1: 0 1px 2px rgb(0 0 0 / .4);
+    --sh-2: 0 4px 16px rgb(0 0 0 / .45);
+    --sh-3: 0 16px 48px rgb(0 0 0 / .6);
+  }
+}
+
+/* Manual dark override (toggle) */
+:root[data-theme="dark"] {
+  --bg:        var(--n-950);
+  --surface:   var(--n-900);
+  --surface-2: var(--n-800);
+  --line:      #33332e;
+  --line-soft: #262622;
+  --fg:        #f0f0ee;
+  --fg-muted:  #a5a5a0;
+  --fg-faint:  #7c7c77;
+  --a-500: #2aa79a;
+  --a-600: #38b8aa;
+  --a-700: #5ccdc0;
+  --a-ink: #06211f;
+  --a-50:  #10302d;
+  --a-100: #15423d;
+  --ok-bg:#15301f;  --ok-fg:#7fd09b;  --ok-line:#2c5c3c;
+  --low-bg:#3a1d1c;  --low-fg:#f0a3a0;  --low-line:#6d3230;
+  --over-bg:#13263c; --over-fg:#8cbaea;  --over-line:#24456b;
+  --none-bg:#262622; --none-fg:#a5a5a0;  --none-line:#3a3a34;
+  --dmg-bg:#2a2140;  --dmg-fg:#c3aae8;  --dmg-line:#453566;
+  --c-ok:#69cf8c; --c-low:#e2736b; --c-over:#6fa9e8; --c-none:#6f6f69; --c-dmg:#a98fe0;
+  --sh-1: 0 1px 2px rgb(0 0 0 / .4);
+  --sh-2: 0 4px 16px rgb(0 0 0 / .45);
+  --sh-3: 0 16px 48px rgb(0 0 0 / .6);
+}

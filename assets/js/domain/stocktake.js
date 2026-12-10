@@ -1,0 +1,267 @@
+// Stocktake domain: items, count entries, aggregation.
+// UI modules (inventory, items, dashboard, closing) all read through here, so
+// the counting rules live in exactly one place.
+
+import { collection } from '../core/store.js';
+import * as config from '../core/config.js';
+import { n, statusOf, daysSince, codeFromName, uid, matchesAll } from '../core/util.js';
+import { emit } from '../core/bus.js';
+
+export const items  = collection('items');   // { _id, code, name, bookQty, location, unit, adhoc }
+export const counts = collection('counts');  // { _id, code, ok, damaged, note, by, at, device }
+export const adjust = collection('adjust');  // { _id, code, disposal } manager input, per item
+
+/* ---------- Items ---------- */
+
+export function itemByCode(code) {
+  return items.find(i => i.code === code);
+}
+
+export function upsertItem({ code, name, bookQty = 0, location = '', unit = '', adhoc = false }) {
+  const existing = code ? itemByCode(code) : null;
+  if (existing) {
+    return items.put({
+      ...existing,
+      name: name || existing.name,
+      bookQty: n(bookQty, existing.bookQty),
+      location: location || existing.location,
+      unit: unit || existing.unit,
+    });
+  }
+  return items.put({
+    code: code || codeFromName(name),
+    name: String(name || '').trim(),
+    bookQty: n(bookQty, 0),
+    location, unit, adhoc,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+/** Add an item that is not in the book list, counted on the spot. */
+export function addAdhocItem(name, { code } = {}) {
+  const wanted = (code || codeFromName(name)).toUpperCase();
+  const existing = itemByCode(wanted);
+  if (existing) return existing;
+  return items.put({
+    code: wanted,
+    name: String(name).trim(),
+    bookQty: 0,
+    location: '',
+    adhoc: true,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+export function replaceItems(records) {
+  items.replaceAll(records);
+  emit('stocktake:items-replaced', { count: records.length });
+}
+
+/* ---------- Counting ---------- */
+
+export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
+  const okQty = n(ok, 0);
+  const dmgQty = n(damaged, 0);
+  if (okQty === 0 && dmgQty === 0 && !String(note).trim()) return null;
+  const rec = counts.put({
+    code,
+    ok: okQty,
+    damaged: dmgQty,
+    note: String(note || '').trim(),
+    by: config.whoami(),
+    device: config.get('deviceId'),
+    at: new Date().toISOString(),
+  });
+  emit('stocktake:counted', { code, entry: rec });
+  return rec;
+}
+
+export function editCount(id, patch) {
+  const cur = counts.byId(id);
+  if (!cur) return null;
+  const next = { ...cur };
+  if (patch.ok !== undefined) next.ok = n(patch.ok, 0);
+  if (patch.damaged !== undefined) next.damaged = n(patch.damaged, 0);
+  if (patch.note !== undefined) next.note = String(patch.note).trim();
+  next.editedAt = new Date().toISOString();
+  next.editedBy = config.whoami();
+  return counts.put(next);
+}
+
+export function removeCount(id) {
+  const cur = counts.byId(id);
+  if (!cur) return false;
+  counts.remove(id);
+  emit('stocktake:counted', { code: cur.code, entry: null });
+  return true;
+}
+
+export function entriesFor(code) {
+  return counts.filter(c => c.code === code).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+export function recentEntries(limit = 8) {
+  return counts.all().sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
+}
+
+/* ---------- Aggregation ---------- */
+
+/**
+ * One row per item, with counted totals folded in.
+ * Shape: { item, code, name, bookQty, location, counted, ok, damaged,
+ *          diff, status, notes[], entries, people[], lastAt }
+ */
+export function summary() {
+  const byCode = new Map();
+  for (const item of items.all()) {
+    byCode.set(item.code, {
+      item, code: item.code, name: item.name,
+      bookQty: n(item.bookQty), location: item.location || '', unit: item.unit || '',
+      adhoc: !!item.adhoc,
+      counted: 0, ok: 0, damaged: 0, entries: 0,
+      notes: [], people: new Set(), lastAt: null,
+      disposal: 0,
+    });
+  }
+  for (const c of counts.all()) {
+    let row = byCode.get(c.code);
+    if (!row) {
+      // Counted against a code no longer in the list: keep it visible.
+      row = {
+        item: null, code: c.code, name: c.code, bookQty: 0, location: '', unit: '',
+        adhoc: true, counted: 0, ok: 0, damaged: 0, entries: 0,
+        notes: [], people: new Set(), lastAt: null, disposal: 0, orphan: true,
+      };
+      byCode.set(c.code, row);
+    }
+    row.ok += n(c.ok);
+    row.damaged += n(c.damaged);
+    row.counted += n(c.ok) + n(c.damaged);
+    row.entries += 1;
+    if (c.note) row.notes.push(c.note);
+    if (c.by) row.people.add(c.by);
+    if (!row.lastAt || String(c.at) > String(row.lastAt)) row.lastAt = c.at;
+  }
+  for (const a of adjust.all()) {
+    const row = byCode.get(a.code);
+    if (row) row.disposal = n(a.disposal);
+  }
+
+  const rows = [...byCode.values()];
+  for (const row of rows) {
+    row.people = [...row.people];
+    row.note = row.notes.join(' · ');
+    row.diff = row.counted - row.bookQty;
+    row.status = statusOf({ bookQty: row.bookQty, adhoc: row.adhoc && row.bookQty === 0 }, row.counted);
+    // Biên bản chốt: mất = sổ sách - thực tế - thanh lý, không âm. Dư ngược lại.
+    // Mã chưa ai đếm thì chưa kết luận được mất hay đủ, nên để trống và đếm
+    // riêng vào "chưa kiểm", thay vì báo mất toàn bộ sổ sách.
+    const remaining = row.bookQty - row.disposal;
+    const judged = row.counted > 0 || row.disposal > 0;
+    row.lost = judged ? Math.max(0, remaining - row.counted) : 0;
+    row.surplus = judged ? Math.max(0, row.counted - remaining) : 0;
+    row.pending = judged ? 0 : row.bookQty;
+  }
+  return rows;
+}
+
+/** Totals for the dashboard. */
+export function totals(rows = summary()) {
+  const t = {
+    items: rows.length, book: 0, counted: 0, damaged: 0, disposal: 0,
+    lost: 0, surplus: 0, pending: 0,
+    none: 0, ok: 0, low: 0, over: 0, adhoc: 0,
+    withNote: 0, people: new Set(), entries: counts.all().length,
+    lastAt: null,
+  };
+  for (const r of rows) {
+    t.book += r.bookQty;
+    t.counted += r.counted;
+    t.damaged += r.damaged;
+    t.disposal += r.disposal;
+    t.lost += r.lost;
+    t.surplus += r.surplus;
+    t.pending += r.pending || 0;
+    t[r.status] = (t[r.status] ?? 0) + 1;
+    if (r.note) t.withNote++;
+    for (const p of r.people) t.people.add(p);
+    if (r.lastAt && (!t.lastAt || r.lastAt > t.lastAt)) t.lastAt = r.lastAt;
+  }
+  t.people = [...t.people];
+  t.checked = t.items - t.none;
+  t.progress = t.items ? t.checked / t.items : 0;
+  t.diff = t.counted - t.book;
+  return t;
+}
+
+/** Per-name rollup: same name, different codes (the pivot the manager asked for). */
+export function byName(rows = summary()) {
+  const map = new Map();
+  for (const r of rows) {
+    const key = r.name.replace(/\s+/g, ' ').trim().toLowerCase() || '(không tên)';
+    if (!map.has(key)) {
+      map.set(key, { name: r.name.trim() || '(không tên)', codes: [], bookQty: 0, counted: 0, damaged: 0 });
+    }
+    const g = map.get(key);
+    g.codes.push(r.code);
+    g.bookQty += r.bookQty;
+    g.counted += r.counted;
+    g.damaged += r.damaged;
+  }
+  const out = [...map.values()];
+  for (const g of out) {
+    g.diff = g.counted - g.bookQty;
+    g.codeCount = g.codes.length;
+    g.mismatchByCode = g.diff === 0 && g.codeCount > 1;
+  }
+  return out.sort((a, b) => b.codeCount - a.codeCount || a.name.localeCompare(b.name, 'vi'));
+}
+
+/** Search + sort for the counting screen: unchecked first, satisfied last. */
+export function searchItems(query, { limit = 40 } = {}) {
+  const rows = summary();
+  const q = String(query || '').trim();
+  const pool = q
+    ? rows.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, q))
+    : rows;
+
+  const rank = (r) => {
+    if (r.counted === 0) return 0;
+    if (r.bookQty > 0 && r.counted < r.bookQty) return 1;
+    return 2;
+  };
+  return pool
+    .slice()
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'vi'))
+    .slice(0, limit);
+}
+
+export function setDisposal(code, qty) {
+  const existing = adjust.find(a => a.code === code);
+  const value = n(qty, 0);
+  if (existing) return adjust.put({ ...existing, disposal: value });
+  return adjust.put({ _id: uid('adj'), code, disposal: value });
+}
+
+/* ---------- Retention ---------- */
+
+/** Drop count entries older than config.expireDays. Items are kept. */
+export function pruneExpired() {
+  const days = n(config.get('expireDays'), 0);
+  if (!days) return 0;
+  const stale = counts.all().filter(c => daysSince(c.at) > days).map(c => c._id);
+  if (!stale.length) return 0;
+  counts.removeMany(stale);
+  emit('stocktake:pruned', { count: stale.length, days });
+  return stale.length;
+}
+
+/** Soonest expiry, for the on-screen reminder. */
+export function nextExpiry() {
+  const days = n(config.get('expireDays'), 0);
+  if (!days) return null;
+  const oldest = counts.all().reduce((min, c) => (!min || c.at < min ? c.at : min), null);
+  if (!oldest) return null;
+  const left = days - daysSince(oldest);
+  return { oldest, daysLeft: Math.max(0, left) };
+}
