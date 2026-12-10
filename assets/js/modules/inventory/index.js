@@ -442,6 +442,14 @@ function mount({ view, params }) {
   const laDienThoai = () => window.matchMedia('(max-width: 760px)').matches;
   function dongTrenDienThoai() {
     if (laDienThoai() && detailCode) closeDetail({ giuViTri: true });
+    veDauDanhSach();
+  }
+
+  /** Lưu xong: cuộn về đầu danh sách, nơi các món chưa kiểm đang chờ. */
+  function veDauDanhSach() {
+    const top = (listHost?.getBoundingClientRect().top ?? 0) + scrollY - 140;
+    scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    listHost?.scrollTo?.({ top: 0 });
   }
 
   function closeDetail({ giuViTri = false } = {}) {
@@ -602,7 +610,7 @@ function mount({ view, params }) {
 
   /**
    * Ngăn nhập số. Chỉ để lộ thứ dùng mỗi lần: tên hàng, con số, ô nhập, nút lưu.
-   * Hư / ghi chú, lịch sử, mã cùng tên cất sau nút ở hàng dưới, bấm mới mở.
+   * Lịch sử và mã cùng tên cất sau nút ở hàng dưới, bấm mới mở.
    */
   function card(row, sameNames) {
     const remaining = row.bookQty > row.counted ? row.bookQty - row.counted : 0;
@@ -706,6 +714,10 @@ function mount({ view, params }) {
         okIn,
         el('button', { class: 'qs-step', type: 'button', 'aria-label': 'Tăng 1', onclick: () => step(1) }, [el('i', { class: 'ph-bold ph-plus' })]),
       ]),
+      el('div', { class: 'qs-extra' }, [
+        el('label', { class: 'qs-field' }, [el('span', { text: 'Hư' }), dmgIn]),
+        el('label', { class: 'qs-field is-wide' }, [el('span', { text: 'Ghi chú' }), noteIn]),
+      ]),
       el('div', { class: 'qs-go' }, [
         remaining > 0 ? el('button', {
           class: 'qs-full', type: 'button', title: `Nhập ${fmt(remaining)} cho khớp sổ sách`,
@@ -717,10 +729,6 @@ function mount({ view, params }) {
 
     /* ----- phần phụ: cất sau nút ----- */
     const panels = {
-      extra: () => el('div', { class: 'qs-panel qs-extra' }, [
-        el('label', { class: 'qs-field' }, [el('span', { text: 'Số hư' }), dmgIn]),
-        el('label', { class: 'qs-field is-wide' }, [el('span', { text: 'Ghi chú' }), noteIn]),
-      ]),
       history: () => el('div', { class: 'qs-panel qs-history' }, entries.map(e => historyRow(e, { onChange: paintAll }))),
       peers: () => el('div', { class: 'qs-panel qs-peers' }, [
         ...peers.map(p => el('button', {
@@ -743,7 +751,6 @@ function mount({ view, params }) {
       ]),
     };
     const tools = [
-      khoa ? null : { id: 'extra', icon: 'ph-note-pencil', label: 'Hư / ghi chú' },
       entries.length ? { id: 'history', icon: 'ph-clock-counter-clockwise', label: `Lịch sử (${entries.length})` } : null,
       peers.length ? { id: 'peers', icon: 'ph-stack', label: `Cùng tên (${peers.length})` } : null,
     ].filter(Boolean);

@@ -3684,11 +3684,17 @@ body.inv-drawer-open { overflow: hidden; }
 .qs-tool.is-on { background: var(--fg); color: var(--bg, var(--surface)); border-color: var(--fg); }
 
 .qs-panel { display: flex; flex-direction: column; gap: 8px; margin-top: -8px; animation: inv-fade .14s ease; }
-.qs-extra { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
-.qs-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.qs-field > span { font-size: 12px; font-weight: 650; color: var(--fg-muted); }
-.qs-field .input { height: 46px; width: 100%; }
-.qs-field .input-num { text-align: center; }
+/* Hư và ghi chú nằm sẵn giữa bàn nhập và nút lưu, nhãn nằm trong ô cho gọn. */
+.qs-extra { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
+.qs-field { position: relative; display: block; min-width: 0; }
+.qs-field > span {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  font-size: 13px; font-weight: 650; color: var(--fg-muted); pointer-events: none;
+}
+.qs-field .input { height: 48px; width: 100%; border-radius: 14px; }
+.qs-field .input-num { padding-left: 34px; text-align: center; }
+.qs-field.is-wide .input { padding-left: 72px; }
+.qs-field:first-child > span { color: var(--low-fg); }
 
 .qs-history .hist-row { padding: 9px 10px; border-radius: 14px; grid-template-columns: 28px 1fr auto; }
 .qs-history .hist-meta { gap: 6px; }
