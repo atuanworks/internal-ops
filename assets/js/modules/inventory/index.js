@@ -583,9 +583,9 @@ function mount({ view, params }) {
     // Nhập TỔNG số đếm được, không cộng dồn: gõ 7 là mã này = 7. Gõ lại là sửa.
     const okIn = el('input', {
       class: 'qs-total', type: 'number', inputmode: 'numeric', step: '1', min: '0',
-      placeholder: entries.length ? fmt(row.ok) : 'Gõ số',
+      placeholder: entries.length ? fmt(row.ok) : '0',
       enterkeyhint: 'done',
-      'aria-label': `Tổng số đếm được của ${row.name}`,
+      'aria-label': `Số lượng thực tế của ${row.name}`,
     });
     const dmgIn = el('input', {
       class: 'input input-num', type: 'number', inputmode: 'numeric', step: '1', min: '0',
@@ -608,7 +608,7 @@ function mount({ view, params }) {
       const coGi = ok !== null || dmg !== null || note;
       clear(saveBtn);
       saveBtn.classList.toggle('is-empty', !coGi);
-      saveBtn.append(el('i', { class: 'ph-bold ph-check' }), el('span', { text: coGi ? 'Lưu' : 'Gõ số đếm được' }));
+      saveBtn.append(el('i', { class: 'ph-bold ph-check' }), el('span', { text: 'Lưu' }));
     };
 
     const submit = () => {
@@ -643,11 +643,10 @@ function mount({ view, params }) {
       ]),
     ]);
 
-    const hero = el('section', { class: 'qs-hero' }, [
-      el('div', { class: 'qs-count num' }, [
-        el('b', { text: fmt(row.counted) }),
-        row.adhoc ? null : el('span', { text: `/ ${fmt(row.bookQty)}` }),
-      ]),
+    // Hai con số ghi rõ tên, không dùng kiểu "1.000 / 1.000" dễ rối.
+    const hero = el('section', { class: 'qs-facts' }, [
+      el('div', { class: 'qs-fact' }, [el('span', { text: 'Sổ sách' }), el('b', { class: 'num', text: row.adhoc ? '—' : fmt(row.bookQty) })]),
+      el('div', { class: 'qs-fact' }, [el('span', { text: 'Đã kiểm' }), el('b', { class: 'num', text: entries.length ? fmt(row.counted) : '—' })]),
       el('span', { class: `qs-status ${STATUS[row.status].chip}`, text: statusText }),
     ]);
 
@@ -656,7 +655,7 @@ function mount({ view, params }) {
       st.isClosed() ? 'Đợt kiểm đã chốt, chỉ xem.' : 'Tài khoản này chỉ được xem.',
     ]) : el('section', { class: 'qs-entry' }, [
       el('label', { class: 'qs-ask' }, [
-        el('span', { text: entries.length ? 'Sửa số đếm được' : 'Đếm được bao nhiêu?' }),
+        el('span', { text: 'Số lượng thực tế' }),
         okIn,
       ]),
       el('div', { class: 'qs-extra' }, [

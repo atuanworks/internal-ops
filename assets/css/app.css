@@ -3960,3 +3960,9 @@ body.inv-drawer-open { overflow: hidden; }
 .qs-total::placeholder { color: var(--fg-faint); font-size: 22px; font-weight: 600; }
 .qs-total::-webkit-outer-spin-button, .qs-total::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .qs-entry > .qs-save { width: 100%; margin-top: 12px; }
+
+/* Sổ sách / Đã kiểm / tình trạng: một hàng, chữ ghi rõ. */
+.qs-facts { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: center; margin: 14px 0 16px; }
+.qs-fact { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.qs-fact span { font-size: 12.5px; color: var(--fg-muted); }
+.qs-fact b { font-size: 20px; font-weight: 750; font-variant-numeric: tabular-nums; }
