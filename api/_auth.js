@@ -89,6 +89,8 @@ export function publicUser(doc) {
     active: doc.active !== false,
     provider: doc.provider || 'password',
     picture: doc.picture || '',
+    branch: doc.branch || '',
+    apps: Array.isArray(doc.apps) ? doc.apps : null,
     createdAt: doc.createdAt,
     lastLoginAt: doc.lastLoginAt,
   };

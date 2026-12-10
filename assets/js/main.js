@@ -1,17 +1,18 @@
 // Boot: theme, auth gate, apps, router, sync.
 
-import * as registry from './core/registry.js';
-import * as config from './core/config.js';
 import * as auth from './core/auth.js';
-import { startSync, sync, syncNow } from './core/store.js';
 import { on } from './core/bus.js';
-import { toast, modal, field, confirm, avatar, avatarName } from './core/ui.js';
-import { openSettings } from './core/settings.js';
+import * as config from './core/config.js';
+import { hideLogin, showLogin } from './core/login.js';
 import * as people from './core/people.js';
-import { el, clear, fmtTime } from './core/util.js';
-import { showLogin, hideLogin } from './core/login.js';
-import { renderHome } from './modules/home/index.js';
+import * as chiNhanh from './domain/branches.js';
+import * as registry from './core/registry.js';
+import { openSettings } from './core/settings.js';
+import { startSync, sync, syncNow } from './core/store.js';
+import { avatar, confirm, modal, toast } from './core/ui.js';
+import { clear, el, fmtTime } from './core/util.js';
 import { pruneExpired } from './domain/stocktake.js';
+import { renderHome } from './modules/home/index.js';
 import APPS from './modules/index.js';
 
 /* ---------- Theme ---------- */
@@ -32,11 +33,11 @@ function cycleTheme() {
 
 /* ---------- Sync badge ---------- */
 const LABELS = {
-  local:   { text: 'Lưu trên máy',  icon: 'ph-hard-drives' },
-  syncing: { text: 'Đang đồng bộ',  icon: 'ph-arrows-clockwise' },
-  online:  { text: 'Đã đồng bộ',    icon: 'ph-cloud-check' },
-  offline: { text: 'Mất mạng',      icon: 'ph-cloud-slash' },
-  error:   { text: 'Lỗi đồng bộ',   icon: 'ph-warning' },
+  local: { text: 'Lưu trên máy', icon: 'ph-hard-drives' },
+  syncing: { text: 'Đang đồng bộ', icon: 'ph-arrows-clockwise' },
+  online: { text: 'Đã đồng bộ', icon: 'ph-cloud-check' },
+  offline: { text: 'Mất mạng', icon: 'ph-cloud-slash' },
+  error: { text: 'Lỗi đồng bộ', icon: 'ph-warning' },
 };
 
 function paintSync() {
@@ -57,6 +58,37 @@ function paintSync() {
 }
 
 /* ---------- Header ---------- */
+/* ---------- Chi nhánh ---------- */
+function paintBranch() {
+  const host = document.getElementById('branch-pick');
+  if (!host) return;
+  clear(host);
+  const all = chiNhanh.list();
+  const me = auth.user();
+  // Chưa tạo chi nhánh nào, hoặc chưa đăng nhập: khỏi hiện.
+  if (!all.length && !(me && me.role !== 'admin')) { host.hidden = true; return; }
+  host.hidden = false;
+
+  if (!chiNhanh.canSwitch()) {
+    // Nhân viên: chỉ hiện tên, không đổi được.
+    const code = chiNhanh.current();
+    host.append(el('span', {
+      class: `branch-chip${code ? '' : ' is-none'}`,
+      title: code ? 'Chi nhánh quản trị xếp cho bạn' : 'Nhờ quản trị xếp chi nhánh để bắt đầu kiểm',
+    }, [el('i', { class: 'ph ph-storefront' }), el('span', { text: chiNhanh.nameOf(code) })]));
+    return;
+  }
+
+  const sel = el('select', {
+    class: 'branch-select', 'aria-label': 'Chi nhánh đang xem',
+    onchange: (e) => {
+      chiNhanh.setCurrent(e.target.value);
+      toast(`Đang xem ${chiNhanh.nameOf(e.target.value)}`, { ms: 1800 });
+    },
+  }, all.map(b => el('option', { value: b.code, text: b.name, selected: b.code === chiNhanh.current() ? '' : null })));
+  host.append(el('label', { class: 'branch-chip is-select' }, [el('i', { class: 'ph ph-storefront' }), sel, el('i', { class: 'ph ph-caret-down' })]));
+}
+
 function paintHeader() {
   const cfg = config.all();
   const me = auth.user();
@@ -88,6 +120,7 @@ function paintHeader() {
     }
   }
 
+  paintBranch();
   registry.setContext({ orgName: cfg.orgName, branch: cfg.branch, userName: me?.name || cfg.userName, role: auth.role() });
 }
 
@@ -96,41 +129,52 @@ function openAccount() {
   const me = auth.user();
   if (!me) { showLogin({ onDone: afterSignIn }); return; }
 
-  const oldIn = el('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
-  const newIn = el('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
-
   modal({
     title: 'Tài khoản',
     body: [
-      el('p', {}, [el('b', { text: me.name }), el('span', { class: 'muted', text: ` · ${auth.ROLE_LABEL[me.role] || me.role}` })]),
-      el('p', { class: 'small muted', text: me.username ? `Tên đăng nhập: ${me.username}` : (me.email || '') }),
-      el('hr', { class: 'divider' }),
-      el('h3', { text: 'Đổi mật khẩu' }),
-      field({ label: 'Mật khẩu hiện tại', control: oldIn }),
-      field({ label: 'Mật khẩu mới', control: newIn, hint: 'Từ 6 ký tự.' }),
-      el('button', { class: 'btn btn-block', type: 'button', onclick: async () => {
-        try {
-          await auth.changeOwnPassword(oldIn.value, newIn.value);
-          toast('Đã đổi mật khẩu', { kind: 'ok' });
-          oldIn.value = ''; newIn.value = '';
-        } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); }
-      } }, ['Đổi mật khẩu']),
+      el('div', { style: 'display:flex;align-items:center;gap:12px;padding:8px 0' }, [
+        avatar(me, { size: 48 }),
+        el('div', {}, [
+          el('div', { style: 'font-size:16px;font-weight:700;margin-bottom:2px', text: me.name }),
+          el('div', { class: 'small', style: 'color:var(--a-600);font-weight:600', text: auth.ROLE_LABEL[me.role] || me.role }),
+          me.username ? el('div', { class: 'small muted', text: `Tên đăng nhập: ${me.username}` }) : null,
+          me.email ? el('div', { class: 'small muted', text: me.email }) : null,
+        ]),
+      ]),
     ],
     actions: [
       { label: 'Đóng', class: 'btn-ghost' },
-      { label: 'Đăng xuất', class: 'btn-danger', onClick: async ({ close }) => {
-        close();
-        const ok = await confirm({
-          title: 'Đăng xuất',
-          message: 'Đăng xuất khỏi máy này?',
-          detail: 'Số liệu chưa kịp đồng bộ sẽ vẫn nằm trên máy và gửi đi khi đăng nhập lại.',
-          confirmLabel: 'Đăng xuất', danger: true,
-        });
-        if (!ok) return;
-        auth.signOut();
-        people.xoa();   // không để tên và ảnh đồng nghiệp ở lại máy sau khi đăng xuất
-        showLogin({ onDone: afterSignIn });
-      } },
+      {
+        label: 'Đăng xuất',
+        class: 'btn-danger',
+        onClick: async ({ close }) => {
+          console.log('Đăng xuất clicked'); // Debug
+
+          // Đừng đóng modal ngay, chờ xác nhận trước
+          const ok = await confirm({
+            title: 'Đăng xuất',
+            message: 'Đăng xuất khỏi máy này?',
+            detail: 'Dữ liệu trên máy sẽ được xóa. Hãy đảm bảo đã đồng bộ lên server nếu cần.',
+            confirmLabel: 'Đăng xuất',
+            danger: true,
+          });
+
+          console.log('Confirm result:', ok); // Debug
+          if (!ok) return;
+
+          // Đóng modal settings
+          close();
+
+          // Thực hiện đăng xuất
+          console.log('Signing out...'); // Debug
+          auth.signOut();
+          people.xoa();   // không để tên và ảnh đồng nghiệp ở lại máy sau khi đăng xuất
+
+          // Hiển thị màn hình đăng nhập
+          console.log('Showing login...'); // Debug
+          showLogin({ onDone: afterSignIn });
+        }
+      },
     ],
   });
 }
@@ -155,6 +199,7 @@ function gate() {
 function boot() {
   applyTheme();
   registry.setRoleCheck(role => auth.can(role));
+  registry.setAppCheck(id => auth.canUseApp(id));
   registry.setHomeRenderer(renderHome);
   for (const app of APPS) registry.registerApp(app);
 
@@ -173,6 +218,13 @@ function boot() {
   }
 
   on('sync:state', paintSync);
+  on('branch:changed', () => { paintBranch(); registry.render(); });
+  // Admin tạo hay đổi tên chi nhánh ở máy khác: cập nhật bộ chọn.
+  on('store:changed', (e) => { if (!e || e.collection === 'branches') paintBranch(); });
+  on('sync:rejected', ({ items }) => {
+    const ly = [...new Set(items.map(i => i.reason))].join(', ');
+    toast(`Máy chủ không nhận ${items.length} thay đổi (${ly}). Số đó chỉ còn trên máy này.`, { kind: 'bad', ms: 8000 });
+  });
   on('auth:changed', paintHeader);
   on('config:changed', () => { paintHeader(); applyTheme(); paintSync(); });
   on('sync:failed', ({ error }) => console.warn('[sync]', error?.message));

@@ -1,12 +1,14 @@
 // Kiểm kê: tìm nhanh, đếm gọn 1 chạm, xử lý mã cùng tên, lịch sử nhập rõ người & quyền sở hữu.
 
 import { on } from '../../core/bus.js';
+import * as auth from '../../core/auth.js';
 import * as config from '../../core/config.js';
 import * as people from '../../core/people.js';
 import { go } from '../../core/registry.js';
-import { avatar, banner, confirm, empty, modal, pills, prompt, toast } from '../../core/ui.js';
+import { avatar, banner, confirm, empty, field, modal, pills, prompt, toast } from '../../core/ui.js';
 import { clear, debounce, el, fmt, fmtDateTime, fmtTime, n, STATUS } from '../../core/util.js';
 import * as st from '../../domain/stocktake.js';
+import * as chiNhanh from '../../domain/branches.js';
 
 const HISTORY_PREVIEW = 2;
 
@@ -79,6 +81,8 @@ function mount({ view, params }) {
 
   view.append(
     el('div', { class: 'stack' }, [
+      branchBanner(),
+      listBanner(),
       whoBanner(),
       expiryBanner(),
       statsHost,
@@ -315,6 +319,69 @@ function mount({ view, params }) {
 
   /* ---------- Card & Same-name modal ---------- */
 
+  /**
+   * Đếm lại một món. Ví dụ: đã ghi 10, đếm lại chỉ còn 9.
+   * Người kiểm gõ 9, app tự ghi -1 kèm ghi chú "Đếm lại: 10 → 9".
+   */
+  function openRecount(row) {
+    const totalIn = el('input', {
+      class: 'input input-num recount-input', type: 'number', inputmode: 'numeric',
+      min: '0', step: '1', value: String(row.counted),
+      'aria-label': `Số đếm lại của ${row.name}`,
+    });
+    const noteIn = el('input', { class: 'input', placeholder: 'Lý do nếu có (đếm sót, nhập trùng, chuyển kho...)' });
+    const preview = el('div', { class: 'recount-preview' });
+
+    const paintPreview = () => {
+      const target = Math.max(0, Math.round(n(totalIn.value, 0)));
+      const delta = target - row.counted;
+      clear(preview);
+      if (totalIn.value === '' || delta === 0) {
+        preview.className = 'recount-preview';
+        preview.append(el('span', { text: 'Bằng số đã ghi, không có gì thay đổi.' }));
+        return;
+      }
+      preview.className = `recount-preview ${delta < 0 ? 'is-minus' : 'is-plus'}`;
+      preview.append(
+        el('span', { class: 'num', text: fmt(row.counted) }),
+        el('i', { class: 'ph ph-arrow-right' }),
+        el('b', { class: 'num', text: fmt(target) }),
+        el('span', { class: 'recount-delta num', text: `${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta))}` }),
+        el('span', { class: 'small', text: delta < 0 ? `sẽ trừ ${fmt(-delta)}` : `sẽ cộng thêm ${fmt(delta)}` }),
+      );
+    };
+    totalIn.addEventListener('input', paintPreview);
+    paintPreview();
+
+    const luu = () => {
+      const target = Math.max(0, Math.round(n(totalIn.value, 0)));
+      const rec = st.recount(row.code, target, { note: noteIn.value });
+      if (!rec) { toast('Số đếm lại bằng số đã ghi', { ms: 1800 }); return; }
+      const delta = rec.ok;
+      toast(`${row.name}: ${fmt(row.counted)} → ${fmt(target)} (${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta))})`, { kind: 'ok' });
+      paintAll();
+    };
+    let hop = null;
+    totalIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); luu(); hop?.close(); } });
+
+    hop = modal({
+      title: `Đếm lại: ${row.name}`,
+      body: [
+        el('p', { class: 'small muted', style: 'margin-top:0' }, [
+          `Đã ghi ${fmt(row.counted)}${row.bookQty ? ` / sổ sách ${fmt(row.bookQty)}` : ''}. Gõ số đếm được lần này, app ghi thêm phần chênh lệch. Số cũ của mọi người vẫn giữ trong lịch sử.`,
+        ]),
+        field({ label: 'Đếm lại được', control: totalIn }),
+        preview,
+        field({ label: 'Lý do', control: noteIn }),
+      ],
+      actions: [
+        { label: 'Hủy', class: 'btn-ghost' },
+        { label: 'Lưu số đếm lại', class: 'btn-primary', onClick: luu },
+      ],
+    });
+    setTimeout(() => { totalIn.focus(); totalIn.select(); }, 60);
+  }
+
   function card(row, sameNames) {
     const satisfied = row.bookQty > 0 && row.counted >= row.bookQty;
     const remaining = row.bookQty > row.counted ? row.bookQty - row.counted : 0;
@@ -466,18 +533,15 @@ function mount({ view, params }) {
     const entries = st.entriesFor(row.code);
     const pct = row.bookQty > 0 ? Math.min(100, Math.round((row.counted / row.bookQty) * 100)) : 0;
     const statusColor = row.counted === 0 ? 'var(--fg-muted)' : STATUS[row.status].color;
+
+    // Hiển thị đơn giản: luôn là "Sổ sách X"
     const ratioNote = row.adhoc
       ? 'Ngoài danh sách'
-      : row.counted === 0
-        ? `Sổ sách ${fmt(row.bookQty)}`
-        : row.diff === 0
-          ? 'Khớp sổ sách'
-          : row.diff < 0
-            ? `Thiếu ${fmt(Math.abs(row.diff))}`
-            : `Dư ${fmt(row.diff)}`;
+      : `Sổ sách ${fmt(row.bookQty)}`;
 
     return el('article', {
       class: `card status-${row.status}${satisfied ? ' is-done' : ''}`,
+      ...(satisfied && { 'data-label': `ĐÃ KIỂM KÊ ${fmt(row.counted)} / ${fmt(row.bookQty)}` }),
     }, [
       el('div', { class: 'card-top' }, [
         el('div', { class: 'card-id' }, [
@@ -512,6 +576,11 @@ function mount({ view, params }) {
         ]),
         el('div', { class: 'card-entry-note' }, [
           el('div', { class: 'note-in' }, [noteIn]),
+          row.counted > 0 ? el('button', {
+            class: 'btn card-recount-btn', type: 'button',
+            title: 'Đếm lại món này: nhập con số đếm được lần này, app tự trừ hoặc cộng phần chênh',
+            onclick: () => openRecount(row),
+          }, [el('i', { class: 'ph ph-arrow-counter-clockwise' }), 'Đếm lại']) : null,
           remaining > 0 ? el('button', {
             class: 'btn btn-soft card-match-btn', type: 'button',
             title: `Nhập thêm ${fmt(remaining)} để khớp đủ sổ sách`,
@@ -845,22 +914,76 @@ function mount({ view, params }) {
   }
 
   async function addAdhoc(seed) {
-    const name = await prompt({
-      title: 'Thêm hàng ngoài danh sách',
-      label: 'Tên hàng',
-      value: seed || '',
-      placeholder: 'Ví dụ: Tủ lạnh mini',
-      hint: 'Mã sẽ tự tạo từ tên. Cùng một tên thì nhiều người thêm vẫn gộp về một mã.',
-      confirmLabel: 'Thêm',
+    // Hiển thị modal để nhập cả mã và tên
+    const codeIn = el('input', { class: 'input', value: '', placeholder: 'TL-001, BEP-005, v.v.' });
+    const nameIn = el('input', { class: 'input', value: seed || '', placeholder: 'Ví dụ: Tủ lạnh mini' });
+
+    const result = await new Promise((resolve) => {
+      modal({
+        title: 'Thêm hàng ngoài danh sách',
+        body: [
+          field({
+            label: 'Mã hàng',
+            control: codeIn,
+            hint: 'Bỏ trống thì tự tạo từ tên. Nhập mã để tránh trùng lặp khi nhiều người thêm cùng lúc.'
+          }),
+          field({
+            label: 'Tên hàng',
+            control: nameIn,
+            hint: 'Nếu nhiều người thêm cùng tên mà không nhập mã thì sẽ gộp về một mã.'
+          }),
+        ],
+        actions: [
+          { label: 'Hủy', class: 'btn-ghost', onClick: () => resolve(null) },
+          {
+            label: 'Thêm',
+            class: 'btn-primary',
+            onClick: () => {
+              const name = nameIn.value.trim();
+              const code = codeIn.value.trim();
+              if (!name) {
+                toast('Nhập tên hàng', { kind: 'bad' });
+                return false;
+              }
+              resolve({ name, code });
+            }
+          },
+        ],
+      });
     });
-    if (!name) return;
-    const item = st.addAdhocItem(name);
-    toast(`Đã thêm "${item.name}". Điền số rồi bấm Nhập.`, { kind: 'ok' });
+
+    if (!result) return;
+
+    const item = st.addAdhocItem(result.name, { code: result.code });
+    toast(`Đã thêm "${item.name}" (${item.code}). Điền số rồi bấm Nhập.`, { kind: 'ok' });
     searchInput.value = item.name;
     query = item.name;
     statusFilter = 'all';
     clearBtn.hidden = false;
     paintAll();
+  }
+
+  /** Nhân viên chưa được xếp chi nhánh thì không có dữ liệu nào để kiểm. */
+  function branchBanner() {
+    const me = auth.user();
+    if (!me || me.role === 'admin' || !config.get('apiBase') || me.branch) return null;
+    return banner('Tài khoản của bạn chưa được xếp vào chi nhánh nào, nên chưa có danh sách để kiểm. Nhờ quản trị xếp chi nhánh, xong là danh sách tự hiện, không cần đăng nhập lại.', { kind: 'bad' });
+  }
+
+  /**
+   * Danh sách đang dùng là lần nạp nào. Không có bản mới thì cứ dùng bản này;
+   * quá LIST_REMIND_DAYS ngày thì nhắc, nhưng không tự xóa gì.
+   */
+  function listBanner() {
+    const cur = st.currentList();
+    if (!cur) return null;
+    const days = st.listAgeDays() ?? 0;
+    const tuoi = days < 1 ? 'hôm nay' : `${Math.floor(days)} ngày trước`;
+    const text = `Danh sách ${chiNhanh.nameOf(chiNhanh.current())}: ${fmt(cur.count || 0)} mã, nạp ${tuoi} (${fmtDateTime(cur.uploadedAt)}) bởi ${cur.by || 'không rõ'}${cur.file ? `, file ${cur.file}` : ''}.`;
+    if (days >= st.LIST_REMIND_DAYS) {
+      return banner(`${text} Đã quá ${st.LIST_REMIND_DAYS} ngày; có file mới thì quản lý nạp lại, không thì cứ dùng bản này.`, { kind: 'info' });
+    }
+    return el('div', { class: 'list-stamp' }, [el('i', { class: 'ph ph-file-xls' }), el('span', { text: text })]);
   }
 
   function whoBanner() {

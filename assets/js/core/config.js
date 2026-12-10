@@ -8,6 +8,7 @@ import { uid } from './util.js';
 const DEFAULTS = {
   orgName: 'Quản lý nội bộ',
   branch: '',
+  branchId: '',       // chi nhánh admin đang xem (nhân viên lấy từ tài khoản)
   // Where the API lives. Empty = offline only (data stays on this device).
   // Example: https://quanly-api.vercel.app
   apiBase: '',

@@ -6,6 +6,7 @@ import { confirm, empty, field, modal, pills, toast } from '../../core/ui.js';
 import { clear, debounce, el, fmt, fold, matchesAll, n, STATUS } from '../../core/util.js';
 import { ghi } from '../../domain/activity.js';
 import * as st from '../../domain/stocktake.js';
+import * as chiNhanh from '../../domain/branches.js';
 
 const HEADER_SPEC = {
   code: ['ma tai san', 'ma ccdc', 'ma hang', 'ma san pham', 'ma vat tu', 'ma', 'code', 'sku'],
@@ -17,6 +18,7 @@ const HEADER_SPEC = {
 
 const MODULE = {
   id: 'danhmuc',
+  roles: ['admin', 'manager'],   // nhân viên không sửa danh mục, không chốt sổ
   title: 'Danh mục',
   short: 'Danh mục',
   icon: 'ph-list-dashes',
@@ -291,6 +293,29 @@ function mount({ view }) {
     const final = [...merged.values()];
     const totalQty = final.reduce((s, r) => s + r.bookQty, 0);
 
+    const chiTiet = [
+      dupes ? `${dupes} dòng trùng mã đã được gộp lại và cộng số lượng.` : '',
+      tongKet ? `Đã bỏ qua ${tongKet} dòng tổng cộng ở cuối bảng.` : '',
+      assumed ? 'File không có dòng tiêu đề rõ ràng nên app hiểu cột 1 là Mã, cột 2 là Tên, cột 3 là Số lượng.' : '',
+      mode === 'replace' ? 'Danh mục cũ của chi nhánh đó sẽ bị thay. Số đã kiểm vẫn giữ nguyên theo mã.' : 'Mã đã có sẽ được cập nhật tên và số lượng.',
+    ].filter(Boolean).join(' ');
+
+    // Có chi nhánh và người nạp được chọn chi nhánh (admin): hỏi nạp cho chi nhánh nào.
+    // Mỗi chi nhánh giữ danh sách riêng, nạp cho chi nhánh này không đụng chi nhánh khác.
+    if (chiNhanh.canSwitch() && chiNhanh.list().length) {
+      const dich = await chonChiNhanh({ mode, soMa: final.length, tong: totalQty, chiTiet });
+      if (!dich) return;
+      chiNhanh.setCurrent(dich);
+      if (mode === 'replace') {
+        st.replaceItems(final.map(r => ({ ...r, createdAt: new Date().toISOString() })), { nguon: file.name || 'file Excel' });
+      } else {
+        for (const r of final) st.upsertItem(r);
+      }
+      toast(`Đã nạp ${fmt(final.length)} mã cho ${chiNhanh.nameOf(dich)}`, { kind: 'ok', ms: 4000 });
+      paint();
+      return;
+    }
+
     const proceed = await confirm({
       title: mode === 'replace' ? 'Thay toàn bộ danh mục' : 'Nạp thêm vào danh mục',
       message: `Đọc được ${fmt(final.length)} mã, tổng số lượng sổ sách ${fmt(totalQty)}.`,
@@ -312,6 +337,43 @@ function mount({ view }) {
     }
     toast(`Đã nạp ${fmt(final.length)} mã`, { kind: 'ok', ms: 4000 });
     paint();
+  }
+
+  /** Hỏi nạp danh sách cho chi nhánh nào. Trả về mã chi nhánh, hoặc null nếu hủy. */
+  function chonChiNhanh({ mode, soMa, tong, chiTiet }) {
+    return new Promise((resolve) => {
+      let chosen = null;
+      const hienTai = chiNhanh.current();
+      const sel = el('select', { class: 'input' }, chiNhanh.list().map(b => {
+        const o = el('option', { value: b.code, text: b.name });
+        if (b.code === hienTai) o.selected = true;
+        return o;
+      }));
+      const ghiChu = el('p', { class: 'small muted' });
+      const veGhiChu = () => {
+        const cu = st.items.all().length;
+        const laHienTai = sel.value === hienTai;
+        ghiChu.textContent = laHienTai
+          ? `${chiNhanh.nameOf(sel.value)} đang có ${fmt(cu)} mã.`
+          : `Sau khi nạp, màn hình chuyển sang ${chiNhanh.nameOf(sel.value)}.`;
+      };
+      sel.addEventListener('change', veGhiChu);
+      veGhiChu();
+      modal({
+        title: mode === 'replace' ? 'Nạp danh sách cho chi nhánh' : 'Nạp thêm cho chi nhánh',
+        body: [
+          el('p', { style: 'margin-top:0', text: `Đọc được ${fmt(soMa)} mã, tổng số lượng sổ sách ${fmt(tong)}.` }),
+          chiTiet ? el('p', { class: 'small muted', text: chiTiet }) : null,
+          field({ label: 'Chi nhánh nhận danh sách', control: sel }),
+          ghiChu,
+        ],
+        actions: [
+          { label: 'Hủy', class: 'btn-ghost' },
+          { label: mode === 'replace' ? 'Thay danh sách' : 'Nạp thêm', class: mode === 'replace' ? 'btn-danger' : 'btn-primary', onClick: () => { chosen = sel.value; } },
+        ],
+        onClose: () => resolve(chosen),
+      });
+    });
   }
 
   if (typeof window !== 'undefined') window.__kiemke = { importExcel };

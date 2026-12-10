@@ -4,6 +4,9 @@ import { el, clear, fmt, fmtDateTime } from '../../core/util.js';
 import { panel, empty, loading, toast, confirm, modal, field, banner, avatar } from '../../core/ui.js';
 import * as auth from '../../core/auth.js';
 import * as config from '../../core/config.js';
+import * as chiNhanh from '../../domain/branches.js';
+import { allApps } from '../../core/registry.js';
+import { on } from '../../core/bus.js';
 
 const SCREEN = {
   id: 'nguoidung',
@@ -17,12 +20,15 @@ const SCREEN = {
 function mount({ view }) {
   const host = el('div', {});
   const statsHost = el('div', {});
+  const branchHost = el('div', {});
+  let lastUsers = [];
 
   view.append(el('div', { class: 'stack' }, [
     !config.get('apiBase')
       ? banner('Đang chạy chế độ một mình trên máy này, nên chưa có tài khoản nào. Cấu hình máy chủ trong Cài đặt để dùng chung và phân quyền.', { kind: 'info' })
       : null,
     statsHost,
+    auth.can('admin') ? branchHost : null,
     el('section', { class: 'panel' }, [
       el('div', { class: 'panel-head' }, [
         el('h2', { text: 'Tài khoản trong nhóm' }),
@@ -42,7 +48,11 @@ function mount({ view }) {
     }),
   ]));
 
+  let paintSeq = 0;
   async function paint() {
+    // Nhiều lần vẽ có thể chạy chồng (thêm chi nhánh + đồng bộ về cùng lúc).
+    // Chỉ lần mới nhất được vẽ, lần cũ tới sau thì bỏ.
+    const seq = ++paintSeq;
     clear(host);
     clear(statsHost);
     if (!config.get('apiBase')) {
@@ -52,6 +62,10 @@ function mount({ view }) {
     host.append(loading(3));
     try {
       const users = await auth.listUsers();
+      if (seq !== paintSeq) return;
+      lastUsers = users;
+      clear(statsHost);
+      paintBranches();
       clear(host);
       if (!users.length) { host.append(empty({ icon: 'ph-users', title: 'Chưa có tài khoản nào' })); return; }
       const activeCount = users.filter(u => u.active).length;
@@ -62,6 +76,7 @@ function mount({ view }) {
       ]));
       host.append(table(users));
     } catch (err) {
+      if (seq !== paintSeq) return;
       clear(host);
       host.append(banner(err.message || 'Không tải được danh sách', { kind: 'bad' }));
     }
@@ -82,13 +97,171 @@ function mount({ view }) {
     return roleSel;
   }
 
+  /* ---------- Chi nhánh ---------- */
+
+  function makeBranchSelect(u) {
+    // Admin thấy mọi chi nhánh, không cần xếp.
+    if (u.role === 'admin') {
+      return el('span', { class: 'chip chip-none', title: 'Quản trị xem được mọi chi nhánh' }, [
+        el('i', { class: 'ph ph-buildings' }), ' Mọi chi nhánh',
+      ]);
+    }
+    const all = chiNhanh.list();
+    const sel = el('select', {
+      class: 'select', style: 'min-height:34px;max-width:190px',
+      'aria-label': `Chi nhánh của ${u.name}`, disabled: !auth.can('admin'),
+    }, [
+      el('option', { value: '', text: 'Chưa xếp', selected: !u.branch ? '' : null }),
+      ...all.map(b => el('option', { value: b.code, text: b.name, selected: b.code === u.branch ? '' : null })),
+    ]);
+    if (!u.branch) sel.classList.add('is-empty');
+    sel.addEventListener('change', async () => {
+      try {
+        await auth.setBranch(u.id, sel.value);
+        u.branch = sel.value;
+        sel.classList.toggle('is-empty', !sel.value);
+        toast(`${u.name}: ${chiNhanh.nameOf(sel.value)}`, { kind: 'ok' });
+        paintBranches();
+      } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); sel.value = u.branch || ''; }
+    });
+    return sel;
+  }
+
+  /* ---------- Bật tắt chức năng ---------- */
+
+  function appsButton(u) {
+    const apps = allApps().filter(a => a.id !== 'hethong');
+    if (u.role === 'admin') {
+      return el('span', { class: 'chip chip-ok', title: 'Quản trị luôn dùng được mọi chức năng' }, ['Tất cả']);
+    }
+    const on = Array.isArray(u.apps) ? apps.filter(a => u.apps.includes(a.id)) : apps;
+    const label = !on.length ? 'Đã tắt hết' : on.length === apps.length ? 'Tất cả' : on.map(a => a.title).join(', ');
+    return el('button', {
+      class: `btn btn-sm ${on.length ? '' : 'btn-danger-soft'}`, type: 'button',
+      disabled: !auth.can('admin'),
+      title: 'Chọn chức năng người này được dùng',
+      onclick: () => editApps(u, apps),
+    }, [el('i', { class: `ph ${on.length ? 'ph-squares-four' : 'ph-prohibit'}` }), el('span', { class: 'apps-label', text: label })]);
+  }
+
+  function editApps(u, apps) {
+    const current = Array.isArray(u.apps) ? new Set(u.apps) : new Set(apps.map(a => a.id));
+    const boxes = apps.map(a => {
+      const cb = el('input', { type: 'checkbox', checked: current.has(a.id) ? '' : null, value: a.id });
+      return el('label', { class: 'app-toggle' }, [
+        cb,
+        el('i', { class: `ph ${a.icon || 'ph-squares-four'}`, style: `color:${a.accent || 'var(--a-600)'}` }),
+        el('span', { class: 'app-toggle-text' }, [
+          el('b', { text: a.title }),
+          a.tagline ? el('span', { class: 'small muted', text: a.tagline }) : null,
+        ]),
+      ]);
+    });
+    modal({
+      title: `Chức năng của ${u.name}`,
+      body: [
+        el('p', { class: 'small muted', style: 'margin-top:0', text: 'Bỏ chọn thì người này không thấy chức năng đó ở Trang chủ, và máy chủ cũng ngừng gửi dữ liệu của chức năng ấy cho họ.' }),
+        el('div', { class: 'stack', style: 'gap:8px' }, boxes),
+      ],
+      actions: [
+        { label: 'Hủy', class: 'btn-ghost' },
+        { label: 'Lưu', class: 'btn-primary', onClick: async () => {
+          const picked = boxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => i.value);
+          try {
+            await auth.setApps(u.id, picked);
+            u.apps = picked;
+            toast(picked.length ? `Đã cập nhật chức năng của ${u.name}` : `${u.name} không còn dùng chức năng nào`, { kind: 'ok' });
+            paint();
+          } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); return false; }
+        } },
+      ],
+    });
+  }
+
+  /* ---------- Quản lý chi nhánh ---------- */
+
+  function paintBranches() {
+    clear(branchHost);
+    if (!auth.can('admin') || !config.get('apiBase')) return;
+    const all = chiNhanh.list();
+    const dem = (code) => lastUsers.filter(u => u.role !== 'admin' && u.branch === code).length;
+    const chuaXep = lastUsers.filter(u => u.role !== 'admin' && !u.branch).length;
+
+    const nameIn = el('input', { class: 'input', placeholder: 'Ví dụ: Chi nhánh Hậu Giang', maxlength: '60' });
+    const add = () => {
+      const name = nameIn.value.trim();
+      if (!name) { nameIn.focus(); return; }
+      if (all.some(b => b.name.toLowerCase() === name.toLowerCase())) { toast('Đã có chi nhánh tên này', { kind: 'bad' }); return; }
+      const b = chiNhanh.add(name);
+      toast(`Đã thêm ${b.name}`, { kind: 'ok' });
+      paint();   // vẽ lại cả bảng để ô chọn chi nhánh của từng người có tên mới
+    };
+    nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+
+    branchHost.append(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [
+        el('h2', { text: `Chi nhánh (${all.length})` }),
+        chuaXep ? el('span', { class: 'chip chip-low', text: `${chuaXep} người chưa xếp chi nhánh` }) : null,
+      ]),
+      el('div', { class: 'panel-body' }, [
+        all.length ? el('div', { class: 'branch-grid' }, all.map(b => el('div', { class: 'branch-card' }, [
+          el('i', { class: 'ph ph-storefront' }),
+          el('div', { class: 'branch-card-text' }, [
+            el('b', { text: b.name }),
+            el('span', { class: 'small muted', text: `${dem(b.code)} người · mã ${b.code}` }),
+          ]),
+          el('button', { class: 'btn btn-icon btn-ghost btn-sm', type: 'button', title: 'Đổi tên', onclick: () => renameBranch(b) }, [el('i', { class: 'ph ph-pencil-simple' })]),
+          el('button', { class: 'btn btn-icon btn-ghost btn-sm', type: 'button', title: 'Xóa chi nhánh', onclick: () => removeBranch(b, dem(b.code)) }, [el('i', { class: 'ph ph-trash' })]),
+        ]))) : el('p', { class: 'small muted', style: 'margin:0 0 10px', text: 'Chưa có chi nhánh. Thêm chi nhánh rồi xếp nhân viên vào: mỗi người chỉ thấy danh sách và số kiểm của chi nhánh mình.' }),
+        el('div', { class: 'row', style: 'gap:8px;margin-top:12px' }, [
+          nameIn,
+          el('button', { class: 'btn btn-primary', type: 'button', onclick: add }, [el('i', { class: 'ph ph-plus' }), 'Thêm chi nhánh']),
+        ]),
+      ]),
+    ]));
+  }
+
+  function renameBranch(b) {
+    const inp = el('input', { class: 'input', value: b.name, maxlength: '60' });
+    modal({
+      title: 'Đổi tên chi nhánh',
+      body: [field({ label: 'Tên chi nhánh', control: inp, hint: `Mã ${b.code} giữ nguyên, nên số liệu và người đã xếp không bị ảnh hưởng.` })],
+      actions: [
+        { label: 'Hủy', class: 'btn-ghost' },
+        { label: 'Lưu', class: 'btn-primary', onClick: () => {
+          if (!inp.value.trim()) return false;
+          chiNhanh.rename(b.code, inp.value);
+          toast('Đã đổi tên', { kind: 'ok' });
+          paint();
+        } },
+      ],
+    });
+  }
+
+  async function removeBranch(b, soNguoi) {
+    const ok = await confirm({
+      title: 'Xóa chi nhánh',
+      message: `Xóa "${b.name}" khỏi danh sách chi nhánh?`,
+      detail: `${soNguoi ? `${soNguoi} người đang ở chi nhánh này sẽ thành "chưa xếp" và không thấy dữ liệu nữa cho tới khi được xếp lại. ` : ''}Danh sách hàng và số kiểm của chi nhánh vẫn còn trên máy chủ, thêm lại chi nhánh cùng mã là thấy lại.`,
+      confirmLabel: 'Xóa', danger: true,
+    });
+    if (!ok) return;
+    for (const u of lastUsers.filter(x => x.branch === b.code)) {
+      try { await auth.setBranch(u.id, ''); } catch {}
+    }
+    chiNhanh.remove(b.code);
+    toast('Đã xóa chi nhánh', { kind: 'ok' });
+    paint();
+  }
+
   function table(users) {
     const desktop = el('div', { class: 'table-scroll desktop-table' }, [
       el('table', { class: 'grid' }, [
         el('thead', {}, [el('tr', {}, [
           el('th', { text: 'Người dùng' }),
-          el('th', { text: 'Đăng nhập bằng' }),
           el('th', { text: 'Quyền' }),
+          el('th', { text: 'Chi nhánh' }),
+          el('th', { text: 'Được dùng' }),
           el('th', { text: 'Trạng thái' }),
           el('th', { text: 'Lần vào gần nhất' }),
           el('th', { text: '' }),
@@ -99,12 +272,13 @@ function mount({ view }) {
               avatar(u, { size: 32 }),
               el('div', { class: 'avatar-text' }, [
                 el('span', { class: 'cell-title', text: u.name || u.username }),
-                el('span', { class: 'cell-sub', text: u.username || u.email }),
+                el('span', { class: 'cell-sub', text: `${u.username || u.email} · ${u.provider === 'google' ? 'Google' : 'Mật khẩu'}` }),
               ]),
             ]),
           ]),
-          el('td', { class: 'small' }, [u.provider === 'google' ? 'Google' : 'Mật khẩu']),
           el('td', {}, [makeRoleSelect(u)]),
+          el('td', {}, [makeBranchSelect(u)]),
+          el('td', {}, [appsButton(u)]),
           el('td', {}, [el('span', {
             class: `chip ${u.active ? 'chip-ok' : 'chip-low'}`,
             text: u.active ? 'Đang dùng' : 'Đã khóa',
@@ -136,6 +310,7 @@ function mount({ view }) {
           text: u.active ? 'Đang dùng' : 'Đã khóa',
         }),
       ]),
+      el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, [makeBranchSelect(u), appsButton(u)]),
       el('div', { class: 'row', style: 'justify-content:space-between' }, [
         makeRoleSelect(u),
         auth.can('admin') ? el('div', { class: 'nowrap' }, [
@@ -149,7 +324,9 @@ function mount({ view }) {
   }
 
   paint();
-  return () => {};
+  // Chi nhánh đổi ở máy khác: vẽ lại cả bảng, vì ô chọn của từng người cũng đổi.
+  const off = on('store:changed', (e) => { if (e?.collection === 'branches' && e.ids?.length) paint(); });
+  return () => off();
 }
 
 function metricTile(label, value, tone = '') {
@@ -166,6 +343,10 @@ function createUser(done) {
   const passIn = el('input', { class: 'input', type: 'password', placeholder: 'Mật khẩu tạm', autocomplete: 'new-password' });
   const roleSel = el('select', { class: 'select' },
     auth.ROLES.map(r => el('option', { value: r, selected: r === 'staff', text: auth.ROLE_LABEL[r] })));
+  const branchSel = el('select', { class: 'select' }, [
+    el('option', { value: '', text: 'Chưa xếp' }),
+    ...chiNhanh.list().map((b, i) => el('option', { value: b.code, text: b.name, selected: b.code === chiNhanh.current() ? '' : null })),
+  ]);
 
   modal({
     title: 'Thêm tài khoản',
@@ -175,6 +356,7 @@ function createUser(done) {
       field({ label: 'Email', control: mailIn, hint: 'Điền email Google của người đó thì họ bấm nút Google là vào thẳng tài khoản này, khỏi cần mật khẩu.' }),
       field({ label: 'Mật khẩu tạm', control: passIn, hint: 'Báo người dùng đổi lại sau khi vào được.' }),
       field({ label: 'Quyền', control: roleSel }),
+      field({ label: 'Chi nhánh', control: branchSel, hint: 'Người này chỉ thấy danh sách và số kiểm của chi nhánh này. Quản trị thì thấy mọi chi nhánh.' }),
     ],
     actions: [
       { label: 'Hủy', class: 'btn-ghost' },
@@ -184,6 +366,7 @@ function createUser(done) {
             username: userIn.value.trim().toLowerCase(), name: nameIn.value.trim(),
             email: mailIn.value.trim().toLowerCase(),
             password: passIn.value, role: roleSel.value,
+            branch: branchSel.value,
           });
           toast('Đã tạo tài khoản', { kind: 'ok' });
           done();

@@ -12,7 +12,8 @@
     "start": "node dev-server.mjs",
     "web": "npx --yes serve . -l 4173",
     "check": "for f in api/*.js assets/js/**/*.js; do node --check \"$f\"; done",
-    "test": "node test/auth.test.mjs && node test/google-token.test.mjs && node test/same-name.test.mjs"
+    "test": "node test/auth.test.mjs && node test/google-token.test.mjs && node test/same-name.test.mjs",
+    "test:sync": "node test/branches-sync.integration.mjs"
   },
   "dependencies": {
     "mongodb": "^6.12.0"

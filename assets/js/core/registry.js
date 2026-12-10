@@ -31,8 +31,12 @@ export function registerApp(app) {
 }
 
 export function setRoleCheck(fn) { canRole = fn; }
+
+// Admin tắt chức năng nào của ai thì ô đó biến mất khỏi Trang chủ của người ấy.
+let canApp = () => true;
+export function setAppCheck(fn) { canApp = fn; }
 export function setContext(ctx) { context = { ...context, ...ctx }; }
-export function listApps() { return apps.filter(allowed); }
+export function listApps() { return apps.filter(a => allowed(a) && canApp(a.id)); }
 export function allApps() { return [...apps]; }
 export function appById(id) { return apps.find(a => a.id === id) ?? null; }
 
@@ -76,7 +80,7 @@ export function render() {
 
   const app = appId ? appById(appId) : null;
 
-  if (!app || !allowed(app)) {
+  if (!app || !allowed(app) || !canApp(app.id)) {
     currentApp = null;
     currentScreen = null;
     paintChrome();

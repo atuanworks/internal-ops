@@ -8,10 +8,12 @@
 // (savedByName, savedAt), không phụ thuộc vào thứ máy khách tự khai.
 
 import { collection } from '../core/store.js';
+import { scoped } from './branches.js';
 import * as config from '../core/config.js';
 import { uid } from '../core/util.js';
 
-export const log = collection('activity');
+// Nhật ký cũng theo chi nhánh: xem chi nhánh nào thì thấy việc của chi nhánh đó.
+export const log = scoped(collection('activity'));
 
 /** Các loại việc được ghi nhật ký, kèm cách hiển thị. */
 export const VIEC = {
@@ -22,6 +24,7 @@ export const VIEC = {
   'danhmuc.xoahet':  { nhan: 'Xóa cả danh mục',   icon: 'ph-warning-octagon', mau: 'x' },
   'kiem.them':       { nhan: 'Nhập số kiểm',      icon: 'ph-plus',            mau: 'ok' },
   'kiem.sua':        { nhan: 'Sửa lần nhập',      icon: 'ph-pencil-simple',   mau: 'a' },
+  'kiem.demlai':     { nhan: 'Đếm lại',           icon: 'ph-arrow-counter-clockwise', mau: 'a' },
   'kiem.xoa':        { nhan: 'Xóa lần nhập',      icon: 'ph-x',               mau: 'x' },
   'kiem.hangmoi':    { nhan: 'Thêm hàng ngoài danh sách', icon: 'ph-package', mau: 'a' },
   'chot.thanhly':    { nhan: 'Ghi thanh lý',      icon: 'ph-archive',         mau: 'a' },

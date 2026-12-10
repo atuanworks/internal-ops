@@ -212,6 +212,14 @@ export async function syncNow({ silent = false } = {}) {
       const pend = coll.pending();
       if (pend.length) changes[coll.name] = pend;
     }
+    // Phạm vi dữ liệu máy chủ gửi cho tài khoản này. Đổi phạm vi (admin xếp
+    // sang chi nhánh khác, mở thêm chức năng) thì phải kéo lại từ đầu, vì dữ
+    // liệu chi nhánh mới cũ hơn mốc lần trước nên sẽ không tự về.
+    const scopeKey = scopeOf();
+    if (db.read('sync.scope', null) !== scopeKey) {
+      db.write('sync.cursor', null);
+      db.write('sync.scope', scopeKey);
+    }
     const since = db.read('sync.cursor', null);
 
     try {
@@ -221,6 +229,19 @@ export async function syncNow({ silent = false } = {}) {
       for (const coll of collections()) {
         const pushed = changes[coll.name];
         if (pushed?.length) coll.clearPending(pushed.map(r => r._id));
+      }
+      // Bản ghi bị từ chối thì đừng giữ lặng lẽ trên máy, người dùng sẽ tưởng
+      // đã đồng bộ. Báo ra để màn hình hiện cảnh báo.
+      if (res?.rejected?.length) emit('sync:rejected', { items: res.rejected });
+
+      // Quyền hay chi nhánh vừa đổi trên máy chủ: cập nhật ngay, rồi kéo lại.
+      if (res?.user) {
+        const { applyServerUser } = await import('./auth.js');
+        if (applyServerUser(res.user) && scopeOf() !== scopeKey) {
+          db.write('sync.cursor', null);
+          db.write('sync.scope', scopeOf());
+          queueMicrotask(() => syncNow({ silent: true }).catch(() => {}));
+        }
       }
       // Apply what came back.
       let pulled = 0;
@@ -247,6 +268,15 @@ export async function syncNow({ silent = false } = {}) {
   return inFlight;
 }
 
+const SYNC_EVERY_MS = 8000;
+
+/** Khóa mô tả phạm vi dữ liệu của tài khoản đang dùng. */
+function scopeOf() {
+  const u = db.read('auth', null)?.user;
+  if (!u) return 'local';
+  return [u.id, u.role, u.branch || '', JSON.stringify(u.apps ?? null)].join('|');
+}
+
 const scheduleSync = throttle(() => {
   if (config.get('autoSync')) syncNow({ silent: true }).catch(() => {});
 }, 2500);
@@ -268,9 +298,11 @@ export function startSync() {
   });
 
   clearInterval(timer);
+  // Đang mở màn hình thì 8 giây hỏi một lần: admin vừa nạp danh sách thì
+  // nhân viên thấy gần như ngay. Ẩn tab thì nghỉ, đỡ tốn pin và mạng.
   timer = setInterval(() => {
     if (!document.hidden) syncNow({ silent: true }).catch(() => {});
-  }, 30000);
+  }, SYNC_EVERY_MS);
 
   syncNow({ silent: true }).catch(() => {});
 }

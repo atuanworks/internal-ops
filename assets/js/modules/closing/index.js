@@ -22,6 +22,7 @@ const FILTERS = [
 
 const MODULE = {
   id: 'chot',
+  roles: ['admin', 'manager'],   // nhân viên không sửa danh mục, không chốt sổ
   title: 'Biên bản chốt',
   short: 'Chốt',
   icon: 'ph-seal-check',

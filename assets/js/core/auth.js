@@ -54,6 +54,29 @@ function save(next) {
   emit('auth:changed', { user: user(), signedIn: isSignedIn() });
 }
 
+/**
+ * Máy chủ gửi kèm thông tin tài khoản mới nhất mỗi lần đồng bộ. Admin đổi
+ * quyền, đổi chi nhánh hay tắt chức năng thì máy nhân viên đổi theo ngay,
+ * không phải đăng xuất rồi đăng nhập lại.
+ */
+export function applyServerUser(next) {
+  if (!session || !next || next.id !== session.user?.id) return false;
+  const cur = session.user || {};
+  const keys = ['role', 'branch', 'apps', 'name', 'picture', 'active'];
+  const changed = keys.some(k => JSON.stringify(cur[k] ?? null) !== JSON.stringify(next[k] ?? null));
+  if (!changed) return false;
+  save({ ...session, user: { ...cur, ...next } });
+  return true;
+}
+
+/** Được dùng chức năng này không. Admin luôn được; chưa cấu hình thì theo vai trò. */
+export function canUseApp(appId) {
+  const me = user();
+  if (!me || me.role === 'admin') return true;
+  if (!Array.isArray(me.apps)) return true;
+  return me.apps.includes(appId);
+}
+
 async function post(payload) {
   return request('/api/auth', { method: 'POST', body: payload });
 }
@@ -130,6 +153,8 @@ export async function createUser(payload) { return post({ action: 'createUser', 
 export async function setRole(id, role) { return post({ action: 'setRole', id, role }); }
 export async function setActive(id, active) { return post({ action: 'setActive', id, active }); }
 export async function resetPassword(id, newPassword) { return post({ action: 'resetPassword', id, newPassword }); }
+export async function setBranch(id, branch) { return post({ action: 'setBranch', id, branch }); }
+export async function setApps(id, apps) { return post({ action: 'setApps', id, apps }); }
 export async function changeOwnPassword(oldPassword, newPassword) {
   return post({ action: 'password', oldPassword, newPassword });
 }

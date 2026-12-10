@@ -8,9 +8,45 @@ import { n, statusOf, daysSince, codeFromName, uid, matchesAll, fmtTime } from '
 import { emit } from '../core/bus.js';
 import { ghi } from './activity.js';
 
-export const items  = collection('items');   // { _id, code, name, bookQty, location, unit, adhoc }
-export const counts = collection('counts');  // { _id, code, ok, damaged, note, by, at, device }
-export const adjust = collection('adjust');  // { _id, code, disposal } manager input, per item
+import * as chiNhanh from './branches.js';
+
+// Mọi bảng kiểm kê đều theo chi nhánh: màn hình nào đọc qua đây cũng chỉ thấy
+// chi nhánh đang chọn, và ghi gì cũng tự gắn chi nhánh đó.
+
+// Lần nạp danh sách gần nhất của từng chi nhánh: { _id: list_<cn>, batch, uploadedAt, by, file, count, total }
+export const lists = chiNhanh.scoped(collection('lists'));
+
+/** Lần nạp danh sách hiện hành của chi nhánh đang chọn, null nếu chưa nạp lần nào. */
+export function currentList() {
+  return lists.all()
+    .slice()
+    .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)))[0] || null;
+}
+
+// Chỉ hiện hàng của lần nạp MỚI NHẤT (cộng hàng thêm tay khi đi kiểm).
+// Máy nào còn giữ danh sách cũ, hay có người sửa vào danh sách cũ lúc mất
+// mạng, thì hàng cũ cũng không lẫn vào: bản nạp sau cùng luôn thắng.
+function laDanhSachHienHanh(item) {
+  if (item.adhoc) return true;
+  const cur = currentList();
+  if (!cur) return true;                  // chưa từng nạp qua cơ chế mới: hiện hết
+  return !item.batch || item.batch === cur.batch;
+}
+
+export const items  = chiNhanh.scoped(collection('items'), { visible: laDanhSachHienHanh }); // { _id, code, name, bookQty, location, unit, adhoc, batch, branch }
+export const counts = chiNhanh.scoped(collection('counts'));  // { _id, code, ok, damaged, note, by, at, device, branch }
+export const adjust = chiNhanh.scoped(collection('adjust'));  // { _id, code, disposal, branch }
+
+/** Danh sách đã nạp bao nhiêu ngày. */
+export function listAgeDays() {
+  const cur = currentList();
+  if (!cur?.uploadedAt) return null;
+  return (Date.now() - Date.parse(cur.uploadedAt)) / 86400000;
+}
+
+// Sau chừng này ngày thì nhắc nạp danh sách mới. Không tự xóa gì cả:
+// không có bản mới thì cứ dùng bản đang có.
+export const LIST_REMIND_DAYS = 3;
 
 /* ---------- Items ---------- */
 
@@ -58,7 +94,22 @@ export function addAdhocItem(name, { code } = {}) {
 export function replaceItems(records, { nguon = '' } = {}) {
   const cu = items.all().length;
   const tong = records.reduce((s, r) => s + n(r.bookQty, 0), 0);
-  items.replaceAll(records);
+  const batch = uid('lo');
+  const branch = chiNhanh.current();
+
+  // Ghi mốc lần nạp trước, rồi mới thay hàng: máy khác nhận được mốc là biết
+  // ngay danh sách nào là mới nhất, kể cả khi hàng đang về dở.
+  lists.put({
+    _id: `list_${branch || 'chung'}`,
+    batch,
+    uploadedAt: new Date().toISOString(),
+    by: config.whoami(),
+    byId: config.whoamiId(),
+    file: nguon || '',
+    count: records.length,
+    total: tong,
+  });
+  items.replaceAll(records.map(r => ({ ...r, batch })));
   ghi('danhmuc.nap', {
     so: records.length,
     truoc: `${cu} mã`,
@@ -70,7 +121,25 @@ export function replaceItems(records, { nguon = '' } = {}) {
 
 /* ---------- Counting ---------- */
 
-export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
+/**
+ * Đếm lại: người kiểm đếm lại món này và ra con số khác lần trước.
+ * Không sửa hay xóa số cũ của ai, mà ghi thêm một dòng chênh lệch
+ * (ví dụ đã kiểm 10, đếm lại còn 9 thì ghi -1). Nhờ vậy lịch sử vẫn đủ:
+ * ai đếm 10, ai đếm lại còn 9, lúc nào.
+ *
+ * Trả về dòng đã ghi, hoặc null nếu con số không đổi.
+ */
+export function recount(code, newTotal, { note = '' } = {}) {
+  const target = Math.max(0, Math.round(n(newTotal, 0)));
+  const row = summary().find(r => r.code === code);
+  const before = row ? row.counted : 0;
+  const delta = target - before;
+  if (delta === 0) return null;
+  const ghiChu = [`Đếm lại: ${before} → ${target}`, String(note || '').trim()].filter(Boolean).join('. ');
+  return addCount(code, { ok: delta, note: ghiChu, recount: { before, after: target } });
+}
+
+export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDemLai = null } = {}) {
   const okQty = n(ok, 0);
   const dmgQty = n(damaged, 0);
   if (okQty === 0 && dmgQty === 0 && !String(note).trim()) return null;
@@ -79,17 +148,27 @@ export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
     ok: okQty,
     damaged: dmgQty,
     note: String(note || '').trim(),
+    ...(lanDemLai ? { recount: lanDemLai } : {}),
     by: config.whoami(),
     byId: config.whoamiId(),
     device: config.get('deviceId'),
     at: new Date().toISOString(),
   });
-  ghi('kiem.them', {
-    code,
-    so: okQty,
-    detail: [okQty ? `đủ ${okQty}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
-      .filter(Boolean).join(', '),
-  });
+  if (lanDemLai) {
+    ghi('kiem.demlai', {
+      code, so: okQty,
+      truoc: `đã kiểm ${lanDemLai.before}`,
+      sau: `đếm lại ${lanDemLai.after}`,
+      detail: `${okQty > 0 ? '+' : ''}${okQty}`,
+    });
+  } else {
+    ghi('kiem.them', {
+      code,
+      so: okQty,
+      detail: [okQty ? `${okQty < 0 ? 'trừ' : 'đủ'} ${Math.abs(okQty)}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
+        .filter(Boolean).join(', '),
+    });
+  }
   emit('stocktake:counted', { code, entry: rec });
   return rec;
 }

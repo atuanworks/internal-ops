@@ -41,6 +41,7 @@ export async function ensureIndexes(db, name) {
   try {
     await db.collection(name).createIndexes([
       { key: { _ws: 1, updatedAt: 1 }, name: 'ws_updated' },
+      { key: { _ws: 1, _byAt: 1 }, name: 'ws_server_at' },
       { key: { _ws: 1, _key: 1 }, name: 'ws_key' },
     ]);
   } catch (err) {
@@ -122,7 +123,11 @@ export async function auth(req) {
  * list or the closing figures is a manager job.
  *   WRITE_POLICY=items:manager,counts:staff,adjust:manager
  */
-const DEFAULT_POLICY = { items: 'manager', adjust: 'manager', users: 'admin' };
+const DEFAULT_POLICY = {
+  items: 'manager', adjust: 'manager', users: 'admin',
+  branches: 'admin',   // chỉ admin tạo, đổi tên chi nhánh
+  lists: 'manager',    // ghi nhận lần nạp danh sách mới nhất
+};
 // Nhật ký: mọi tài khoản đều ghi thêm được (staff nhập kiểm cũng phải ghi được),
 // nên không đặt mức quyền riêng. Xóa thì chặn ở api/collection.js.
 const RANK = { admin: 3, manager: 2, staff: 1 };
@@ -136,6 +141,72 @@ export function canWrite(user, collection) {
   }
   const needed = policy[collection] || 'staff';
   return (RANK[user.role] ?? 0) >= (RANK[needed] ?? 99);
+}
+
+/* ---------- Chi nhánh và quyền dùng chức năng ---------- */
+
+// Các bảng thuộc về một chi nhánh. Nhân viên chỉ thấy và chỉ ghi được dữ liệu
+// của chi nhánh mình; admin thấy hết. Bảng không có ở đây (users, branches)
+// là dùng chung cho cả hệ thống.
+export const BRANCH_SCOPED = new Set(['items', 'counts', 'adjust', 'activity', 'lists']);
+
+// Chức năng nào dùng bảng nào. Admin tắt một chức năng của ai thì máy chủ
+// cũng ngừng gửi và ngừng nhận dữ liệu chức năng đó của người ấy, không chỉ
+// giấu trên giao diện.
+export const APP_COLLECTIONS = {
+  kiemke: ['items', 'counts', 'adjust', 'activity', 'lists'],
+};
+
+export function appOfCollection(name) {
+  for (const [app, list] of Object.entries(APP_COLLECTIONS)) if (list.includes(name)) return app;
+  return null;
+}
+
+/** Tài khoản có được dùng chức năng này không. Admin luôn được. */
+export function canUseApp(user, app) {
+  if (!user || !app) return true;
+  if (user.role === 'admin') return true;
+  if (!Array.isArray(user.apps)) return true;      // chưa cấu hình: theo quyền mặc định
+  return user.apps.includes(app);
+}
+
+/**
+ * Phạm vi chi nhánh của tài khoản.
+ *   null      -> thấy mọi chi nhánh (admin)
+ *   'cn01'    -> chỉ chi nhánh đó
+ *   ''        -> chưa được xếp chi nhánh: không thấy dữ liệu chi nhánh nào
+ */
+export function branchScope(user) {
+  if (!user) return null;
+  if (user.role === 'admin') return null;
+  return String(user.branch || '');
+}
+
+/**
+ * Kiểm tra từng bản ghi trước khi ghi. Trả về lý do từ chối, hoặc rỗng nếu được.
+ * Đây là chỗ chặn thật; giao diện ẩn nút chỉ để đỡ bấm nhầm.
+ */
+export function recordProblem(user, name, doc) {
+  if (!user) return '';
+  const scope = branchScope(user);
+  if (scope !== null && BRANCH_SCOPED.has(name)) {
+    if (!scope) return 'chưa được xếp chi nhánh';
+    if (doc.branch && doc.branch !== scope) return 'khác chi nhánh';
+  }
+  // Nhân viên không sửa danh mục, nhưng được thêm hàng ngoài danh sách khi
+  // đang đi kiểm, nếu không thì món đó chỉ nằm trên máy họ.
+  if (name === 'items' && (RANK[user.role] ?? 0) < RANK.manager && doc.adhoc !== true) {
+    return 'nhân viên chỉ được thêm hàng ngoài danh sách';
+  }
+  return '';
+}
+
+/** Bảng này tài khoản có được ghi không (ở mức cả bảng). */
+export function canPush(user, name) {
+  if (!canUseApp(user, appOfCollection(name))) return false;
+  // Bảng danh mục: nhân viên vẫn được đẩy lên, từng bản ghi sẽ được lọc ở recordProblem.
+  if (name === 'items' && user) return true;
+  return canWrite(user, name);
 }
 
 export function assertWrite(user, collection) {

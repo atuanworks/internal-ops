@@ -42,7 +42,8 @@ export const APPS = [
     tagline: 'Đếm hàng, đối chiếu sổ sách, xuất biên bản chốt',
     icon: 'ph-clipboard-text',
     accent: 'var(--a-600)',
-    roles: ['admin'],              // chức năng này dành cho admin
+    // Mọi vai trò đều vào được; nhân viên chỉ thấy màn hình đếm và tổng quan.
+    // Admin bật tắt chức năng này cho từng tài khoản ở mục Người dùng.
     order: 10,
     screens: [dashboard, inventory, items, closing, activity],
   },

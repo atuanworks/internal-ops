@@ -39,6 +39,19 @@ function checkWorkspace(value) {
  * thì đăng nhập lại vẫn vào được mục quản trị. Không có biến này thì không ai
  * được ưu tiên, và người đầu tiên của nhóm vẫn thành admin như cũ.
  */
+/** Mã chi nhánh: chữ thường, số, gạch. Rỗng = chưa xếp. */
+function cleanBranch(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,30}$/.test(v) ? v : '';
+}
+
+/** Danh sách chức năng được dùng. null = theo mặc định của vai trò. */
+function cleanApps(value) {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) return null;
+  return [...new Set(value.map(v => String(v).trim().toLowerCase()).filter(v => /^[a-z0-9_-]{1,30}$/.test(v)))];
+}
+
 function isOwnerEmail(email) {
   const list = String(process.env.ADMIN_EMAILS || '')
     .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -215,7 +228,8 @@ export default handler(async (req, res) => {
     return;
   }
 
-  if (action === 'setRole' || action === 'setActive' || action === 'createUser' || action === 'resetPassword') {
+  if (action === 'setRole' || action === 'setActive' || action === 'createUser' || action === 'resetPassword'
+      || action === 'setBranch' || action === 'setApps') {
     requireRole(user, 'admin');
 
     if (action === 'createUser') {
@@ -229,6 +243,8 @@ export default handler(async (req, res) => {
         username, name: String(payload.name || '').trim() || username,
         email: String(payload.email || '').trim().toLowerCase() || undefined,
         password: hashPassword(payload.password), role, provider: 'password',
+        branch: cleanBranch(payload.branch),
+        apps: cleanApps(payload.apps),
         active: true, createdAt: now, updatedAt: now,
       };
       await coll.insertOne(fresh);
@@ -239,6 +255,23 @@ export default handler(async (req, res) => {
     const targetId = `${workspace}:${String(payload.id || '')}`;
     const target = await coll.findOne({ _id: targetId });
     if (!target) throw new HttpError(404, 'Không tìm thấy tài khoản');
+
+    // Xếp chi nhánh: nhân viên chỉ thấy và chỉ ghi được dữ liệu chi nhánh đó.
+    // Đổi chi nhánh có hiệu lực ngay ở lần đồng bộ kế tiếp, không cần đăng nhập lại.
+    if (action === 'setBranch') {
+      const branch = cleanBranch(payload.branch);
+      await coll.updateOne({ _id: targetId }, { $set: { branch, updatedAt: new Date().toISOString() } });
+      res.status(200).json({ user: publicUser({ ...target, branch }) });
+      return;
+    }
+
+    // Bật tắt từng chức năng. null = theo quyền mặc định của vai trò.
+    if (action === 'setApps') {
+      const apps = cleanApps(payload.apps);
+      await coll.updateOne({ _id: targetId }, { $set: { apps, updatedAt: new Date().toISOString() } });
+      res.status(200).json({ user: publicUser({ ...target, apps }) });
+      return;
+    }
 
     if (action === 'resetPassword') {
       await coll.updateOne({ _id: targetId }, {

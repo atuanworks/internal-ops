@@ -3,7 +3,18 @@
 //   POST   /api/collection?name=items        { records: [...] }  upsert
 //   DELETE /api/collection?name=items        { ids: [...] }      hard delete
 
-import { handler, getDb, auth, safeName, body, clean, stamp, unclean, ensureIndexes, assertWrite, HttpError } from './_lib.js';
+import {
+  handler, getDb, auth, safeName, body, clean, stamp, unclean, ensureIndexes, assertWrite, HttpError,
+  canUseApp, appOfCollection, branchScope, BRANCH_SCOPED,
+} from './_lib.js';
+
+// Ghi trực tiếp qua đây bỏ qua luật chi nhánh và luật từng bản ghi của
+// /api/sync, nên chỉ admin được dùng. Web thường chỉ đi qua /api/sync.
+function adminOnly(user) {
+  if (user && user.role !== 'admin') {
+    throw new HttpError(403, 'Chỉ quản trị được ghi trực tiếp. Dùng đồng bộ thông thường.');
+  }
+}
 
 const MAX_BATCH = 2000;
 
@@ -15,12 +26,17 @@ export default handler(async (req, res) => {
   await ensureIndexes(db, name);
 
   if (req.method === 'GET') {
-    const docs = await coll.find({ _ws: workspace }).limit(20000).toArray();
+    if (!canUseApp(user, appOfCollection(name))) throw new HttpError(403, 'Tài khoản chưa được dùng chức năng này');
+    const filter = { _ws: workspace };
+    const scope = branchScope(user);
+    if (scope !== null && BRANCH_SCOPED.has(name)) filter.branch = scope || '__none__';
+    const docs = await coll.find(filter).limit(20000).toArray();
     res.status(200).json({ records: docs.map(unclean), count: docs.length });
     return;
   }
 
   if (req.method === 'POST') {
+    adminOnly(user);
     assertWrite(user, name);
     const payload = await body(req);
     const records = Array.isArray(payload.records) ? payload.records : [];
@@ -71,6 +87,7 @@ export default handler(async (req, res) => {
     if (name === 'activity') {
       throw new HttpError(403, 'Không xóa được nhật ký hoạt động');
     }
+    adminOnly(user);
     assertWrite(user, name);
     const payload = await body(req);
     const ids = (Array.isArray(payload.ids) ? payload.ids : []).map(id => `${workspace}:${id}`);
