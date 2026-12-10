@@ -196,7 +196,7 @@ export function replaceItems(records, { nguon = '', xoaSoCu = false } = {}) {
 
 /* ---------- Counting ---------- */
 
-export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
+export function addCount(code, { ok = 0, damaged = 0, note = '', setTo = null } = {}) {
   if (isClosed()) { emit('stocktake:locked', { code }); return null; }
   if (!canCount()) { emit('stocktake:denied', { code, viec: 'nhập số kiểm' }); return null; }
   const okQty = n(ok, 0);
@@ -207,6 +207,7 @@ export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
     ok: okQty,
     damaged: dmgQty,
     note: String(note || '').trim(),
+    ...(setTo ? { setTo } : {}),
     by: config.whoami(),
     byId: config.whoamiId(),
     device: config.get('deviceId'),
@@ -214,12 +215,39 @@ export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
   });
   ghi('kiem.them', {
     code,
-    so: okQty,
-    detail: [okQty ? `${okQty < 0 ? 'trừ' : 'đủ'} ${Math.abs(okQty)}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
-      .filter(Boolean).join(', '),
+    so: setTo ? setTo.ok : okQty,
+    detail: setTo
+      ? [`đếm được ${setTo.ok}${setTo.beforeOk ? ` (trước ${setTo.beforeOk})` : ''}`, setTo.damaged ? `hư ${setTo.damaged}` : '', String(note || '').trim()]
+        .filter(Boolean).join(', ')
+      : [okQty ? `${okQty < 0 ? 'trừ' : 'đủ'} ${Math.abs(okQty)}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
+        .filter(Boolean).join(', '),
   });
   emit('stocktake:counted', { code, entry: rec });
   return rec;
+}
+
+/**
+ * Ghi TỔNG số đếm được của một mã (không cộng dồn): gõ 7 là mã đó bằng 7, gõ lại
+ * 9 là thành 9. App ghi một lần nhập bằng phần chênh so với số đang có, kèm
+ * setTo { ok, damaged, beforeOk, beforeDamaged } để lịch sử hiện "= 9 (trước 7)".
+ * damaged = null: giữ nguyên số hư.
+ */
+export function setCount(code, { ok, damaged = null, note = '' } = {}) {
+  const cur = counts.filter(c => c.code === code);
+  const beforeOk = cur.reduce((s, c) => s + n(c.ok), 0);
+  const beforeDamaged = cur.reduce((s, c) => s + n(c.damaged), 0);
+  const okTarget = Math.max(0, Math.round(n(ok, beforeOk)));
+  const dmgTarget = damaged === null || damaged === '' ? beforeDamaged : Math.max(0, Math.round(n(damaged, 0)));
+  const dOk = okTarget - beforeOk;
+  const dDmg = dmgTarget - beforeDamaged;
+  // Đã có lần nhập mà số không đổi, không ghi chú: không cần ghi thêm.
+  if (!dOk && !dDmg && !String(note).trim() && cur.length) return null;
+  return addCount(code, {
+    ok: dOk, damaged: dDmg,
+    // Lần đầu đếm được 0 vẫn phải ghi, để biết mã này đã kiểm (không có hàng).
+    note: !dOk && !dDmg && !String(note).trim() ? 'Đếm được 0' : note,
+    setTo: { ok: okTarget, damaged: dmgTarget, beforeOk, beforeDamaged },
+  });
 }
 
 /**

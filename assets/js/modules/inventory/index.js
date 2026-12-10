@@ -324,7 +324,7 @@ function mount({ view, params }) {
     after?.();
   }
 
-  /** Một dòng trong bảng. Bấm vào dòng mở chi tiết; máy tính có thêm nút +1 và Nhập số. */
+  /** Một dòng trong bảng. Bấm vào dòng (hoặc nút Nhập) mở ô nhập số. */
   function rowEl(row, sameNames) {
     const key = st.nameKey(row.name);
     const peerCount = key ? Math.max(0, (sameNames?.get(key) || []).length - 1) : 0;
@@ -332,22 +332,13 @@ function mount({ view, params }) {
     const last = entries[0];
     const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
 
-    // Cột "Đếm" trên máy tính: hai nút rõ nghĩa thay cho ô gõ số.
-    //   +1       : cộng một cái ngay, dùng khi đếm từng cái.
-    //   Nhập số  : mở ngăn bên phải để nhập nhiều cái, hư, ghi chú.
+    // Cột "Đếm" trên máy tính: một nút mở ô nhập tổng số đếm được.
     const locked = st.isClosed() || !st.canCount();
     const quick = el('span', { class: 'r-input' }, locked ? [el('span', { class: 'r-quick-lock', text: '—' })] : [
       el('button', {
-        class: 'r-plus1', type: 'button', title: `Cộng 1 cái cho ${row.name}`,
-        onclick: (e) => {
-          e.stopPropagation();
-          ghiSo(row, sameNames, { ok: 1 }, () => { paintStats(); paintRecent(); paintList(); });
-        },
-      }, ['+1']),
-      el('button', {
-        class: 'r-more', type: 'button', title: 'Nhập số lượng, hư, ghi chú',
+        class: 'r-more', type: 'button', title: 'Nhập số đếm được',
         onclick: (e) => { e.stopPropagation(); openDetail(row.code); },
-      }, ['Nhập số']),
+      }, [row.entries > 0 ? 'Sửa' : 'Nhập']),
     ]);
 
     const open = () => openDetail(row.code);
@@ -577,7 +568,6 @@ function mount({ view, params }) {
    * Lịch sử và mã cùng tên cất sau nút ở hàng dưới, bấm mới mở.
    */
   function card(row, sameNames) {
-    const remaining = row.bookQty > row.counted ? row.bookQty - row.counted : 0;
     const rowNameKey = st.nameKey(row.name);
     const group = rowNameKey ? (sameNames?.get(rowNameKey) || []) : [];
     const peers = group.filter(r => r.code !== row.code);
@@ -590,84 +580,57 @@ function mount({ view, params }) {
       : diff < 0 ? `Thiếu ${fmt(-diff)}`
       : 'Đủ';
 
+    // Nhập TỔNG số đếm được, không cộng dồn: gõ 7 là mã này = 7. Gõ lại là sửa.
     const okIn = el('input', {
-      class: 'qs-num', type: 'number', inputmode: 'numeric', step: '1', value: '1',
-      'aria-label': `Số lượng đếm được của ${row.name}`,
+      class: 'qs-total', type: 'number', inputmode: 'numeric', step: '1', min: '0',
+      placeholder: entries.length ? fmt(row.ok) : 'Gõ số',
+      enterkeyhint: 'done',
+      'aria-label': `Tổng số đếm được của ${row.name}`,
     });
     const dmgIn = el('input', {
-      class: 'input input-num', type: 'number', inputmode: 'numeric', step: '1', placeholder: '0',
-      'aria-label': `Số lượng hư của ${row.name}`,
+      class: 'input input-num', type: 'number', inputmode: 'numeric', step: '1', min: '0',
+      placeholder: fmt(row.damaged || 0),
+      'aria-label': `Tổng số hư của ${row.name}`,
     });
     const noteIn = el('input', {
-      class: 'input', type: 'text', placeholder: 'Vỡ, sai tên, để chỗ khác...',
+      class: 'input', type: 'text', placeholder: 'Không bắt buộc',
       'aria-label': `Ghi chú của ${row.name}`,
     });
 
     const saveBtn = el('button', { class: 'qs-save', type: 'button' });
-    // Một nút lưu cho cả số đếm, số hư và ghi chú. Chữ trên nút nói rõ sẽ lưu gì:
-    // "Lưu 3", "Lưu 2 hư", "Lưu 3 + 2 hư", "Trừ 1", "Lưu ghi chú".
+    const giaTri = () => ({
+      ok: okIn.value === '' ? null : Math.max(0, Math.round(n(okIn.value, 0))),
+      dmg: dmgIn.value === '' ? null : Math.max(0, Math.round(n(dmgIn.value, 0))),
+      note: noteIn.value.trim(),
+    });
     const paintSave = () => {
-      const v = n(okIn.value, 0);
-      const h = n(dmgIn.value, 0);
-      const phan = [];
-      if (v) phan.push(v < 0 ? `Trừ ${fmt(-v)}` : `Lưu ${fmt(v)}`);
-      if (h) phan.push(`${phan.length ? '' : 'Lưu '}${fmt(h)} hư`);
-      const nhan = phan.length ? phan.join(' + ') : (noteIn.value.trim() ? 'Lưu ghi chú' : 'Nhập số để lưu');
+      const { ok, dmg, note } = giaTri();
+      const coGi = ok !== null || dmg !== null || note;
       clear(saveBtn);
-      saveBtn.classList.toggle('is-minus', v < 0 && !h);
-      saveBtn.classList.toggle('is-empty', !v && !h && !noteIn.value.trim());
-      saveBtn.append(
-        el('i', { class: `ph-bold ${v < 0 && !h ? 'ph-minus' : 'ph-check'}` }),
-        el('span', { text: nhan }),
-      );
+      saveBtn.classList.toggle('is-empty', !coGi);
+      saveBtn.append(el('i', { class: 'ph-bold ph-check' }), el('span', { text: coGi ? 'Lưu' : 'Gõ số đếm được' }));
     };
-    let okDaSua = false;   // người dùng đã tự chỉnh ô số đếm chưa
-    const reset = () => { okIn.value = '1'; dmgIn.value = ''; noteIn.value = ''; okDaSua = false; paintSave(); };
 
-    const saveSingle = ({ ok, dmg, note }) => {
-      if (!st.addCount(row.code, { ok, damaged: dmg, note })) return;
-      baoDaNhap(row, ok, dmg, note);
+    const submit = () => {
+      const { ok, dmg, note } = giaTri();
+      if (ok === null && dmg === null && !note) { okIn.focus(); return; }
+      if (st.isClosed()) { toast('Đợt kiểm đã chốt, chỉ xem được.', { kind: 'bad' }); return; }
+      const okMoi = ok === null ? (entries.length ? row.ok : 0) : ok;
+      st.setCount(row.code, { ok: okMoi, damaged: dmg, note });
+      toast(`Đã lưu: ${row.name} = ${fmt(okMoi)}${dmg ? `, hư ${fmt(dmg)}` : ''}`, { kind: 'ok', ms: 2200 });
       sinkToEnd(row.code);
-      reset();
+      okIn.value = ''; dmgIn.value = ''; noteIn.value = ''; paintSave();
       paintAll();
       dongTrenDienThoai();
     };
-    const submit = () => {
-      const ok = n(okIn.value, 0);
-      const dmg = n(dmgIn.value, 0);
-      const note = noteIn.value.trim();
-      if (ok === 0 && dmg === 0 && !note) { toast('Nhập số lượng trước khi lưu', { kind: 'bad' }); okIn.focus(); return; }
-      if (peers.length && !skipPromptKeys.has(rowNameKey)) {
-        openSameNameModal({
-          row, peers, initial: { ok, dmg, note }, fromSubmit: true,
-          onSaved: (savedCurrent) => {
-            if (savedCurrent) { reset(); sinkToEnd(row.code); }
-            paintAll();
-            if (savedCurrent) dongTrenDienThoai();
-          },
-        });
-        return;
-      }
-      saveSingle({ ok, dmg, note });
-    };
     saveBtn.addEventListener('click', submit);
-    okIn.addEventListener('input', () => { okDaSua = true; paintSave(); });
-    // Chạm vào ô số là chọn hết số đang có: gõ 1000 thì ra 1000, không thành 11000.
-    okIn.addEventListener('focus', () => requestAnimationFrame(() => okIn.select()));
-    okIn.addEventListener('mouseup', (e) => e.preventDefault());
-    // Gõ số hư mà chưa đụng ô số đếm (vẫn là 1 mặc định): hiểu là chỉ ghi hàng hư,
-    // nên ô số đếm về 0, khỏi ghi nhầm thêm 1 cái đủ.
-    dmgIn.addEventListener('input', () => {
-      if (!okDaSua && n(dmgIn.value, 0) > 0 && okIn.value === '1') okIn.value = '0';
-      paintSave();
-    });
-    noteIn.addEventListener('input', paintSave);
     for (const i of [okIn, dmgIn, noteIn]) {
+      i.addEventListener('input', paintSave);
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     }
     paintSave();
-
-    const step = (d) => { okDaSua = true; okIn.value = String(n(okIn.value, 0) + d); paintSave(); };
+    // Mở ra là bàn phím số hiện ngay.
+    if (!khoa) setTimeout(() => { if (okIn.isConnected) okIn.focus({ preventScroll: true }); }, 60);
 
     /* ----- phần chính ----- */
     const head = el('header', { class: 'qs-head' }, [
@@ -692,22 +655,15 @@ function mount({ view, params }) {
       el('i', { class: 'ph ph-lock-simple' }),
       st.isClosed() ? 'Đợt kiểm đã chốt, chỉ xem.' : 'Tài khoản này chỉ được xem.',
     ]) : el('section', { class: 'qs-entry' }, [
-      el('div', { class: 'qs-pad' }, [
-        el('button', { class: 'qs-step', type: 'button', 'aria-label': 'Giảm 1', onclick: () => step(-1) }, [el('i', { class: 'ph-bold ph-minus' })]),
+      el('label', { class: 'qs-ask' }, [
+        el('span', { text: entries.length ? 'Sửa số đếm được' : 'Đếm được bao nhiêu?' }),
         okIn,
-        el('button', { class: 'qs-step', type: 'button', 'aria-label': 'Tăng 1', onclick: () => step(1) }, [el('i', { class: 'ph-bold ph-plus' })]),
       ]),
       el('div', { class: 'qs-extra' }, [
         el('label', { class: 'qs-field' }, [el('span', { text: 'Hư' }), dmgIn]),
         el('label', { class: 'qs-field is-wide' }, [el('span', { text: 'Ghi chú' }), noteIn]),
       ]),
-      el('div', { class: 'qs-go' }, [
-        remaining > 0 ? el('button', {
-          class: 'qs-full', type: 'button', title: `Nhập ${fmt(remaining)} cho khớp sổ sách`,
-          onclick: () => { okDaSua = true; okIn.value = String(remaining); paintSave(); submit(); },
-        }, [el('span', { text: 'Đủ' }), el('b', { class: 'num', text: `+${fmt(remaining)}` })]) : null,
-        saveBtn,
-      ]),
+      saveBtn,
     ]);
 
     /* ----- phần phụ: cất sau nút ----- */
@@ -727,8 +683,8 @@ function mount({ view, params }) {
           class: 'btn btn-sm btn-soft', type: 'button',
           onclick: () => openSameNameModal({
             row, peers, fromSubmit: false,
-            initial: { ok: n(okIn.value, 0), dmg: n(dmgIn.value, 0), note: noteIn.value.trim() },
-            onSaved: (savedCurrent) => { if (savedCurrent) reset(); paintAll(); },
+            initial: { ok: 0, dmg: 0, note: '' },
+            onSaved: () => paintAll(),
           }),
         }, [el('i', { class: 'ph ph-checks' }), 'Kiểm cùng lúc các mã này']),
       ]),
@@ -773,7 +729,10 @@ function mount({ view, params }) {
     const laAdmin = auth.user()?.role === 'admin';
 
     let qtyNode;
-    if (canEdit) {
+    // Lần nhập kiểu "tổng số": hiện "= 7", muốn sửa thì gõ lại tổng ở ô trên.
+    if (entry.setTo) {
+      qtyNode = el('span', { class: 'hist-qty-ro num', text: `= ${fmt(entry.setTo.ok)}` });
+    } else if (canEdit) {
       qtyNode = el('input', {
         class: 'input input-num hist-qty-edit num', type: 'number', inputmode: 'numeric', step: '1',
         value: String(entry.ok ?? 0),
@@ -808,7 +767,13 @@ function mount({ view, params }) {
           el('span', { class: 'hist-time', text: fmtTime(entry.at), title: nhanDayDu(entry) }),
           tagSua,
         ]),
-        entry.note || entry.damaged ? el('div', { class: 'hist-note', text: [entry.damaged ? `${fmt(entry.damaged)} hư` : '', entry.note].filter(Boolean).join(' · ') }) : null,
+        (() => {
+          const bits = entry.setTo
+            ? [entry.setTo.beforeOk || entry.setTo.beforeDamaged ? `trước ${fmt(entry.setTo.beforeOk)}` : '', entry.setTo.damaged ? `hư ${fmt(entry.setTo.damaged)}` : '', entry.note === 'Đếm được 0' ? '' : entry.note]
+            : [entry.damaged ? `${fmt(entry.damaged)} hư` : '', entry.note];
+          const t = bits.filter(Boolean).join(' · ');
+          return t ? el('div', { class: 'hist-note', text: t }) : null;
+        })(),
       ]),
       el('div', { class: 'hist-right' }, [
         qtyNode,
