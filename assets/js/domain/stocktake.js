@@ -103,18 +103,6 @@ export function reopenRound(reason = '') {
   return true;
 }
 
-/* ---------- Cần đếm lại ---------- */
-
-// Lệch quá chừng này phần trăm so với sổ sách thì nên có người đếm lại.
-export const RECOUNT_THRESHOLD = 0.1;
-
-/** Món đã kiểm mà lệch nhiều so với sổ sách (thiếu hoặc thừa quá 10%). */
-export function needsRecount(row) {
-  if (!row || row.counted === 0 || row.adhoc || !(row.bookQty > 0)) return false;
-  const diff = Math.abs(row.counted - row.bookQty);
-  return diff >= 1 && diff / row.bookQty > RECOUNT_THRESHOLD;
-}
-
 // Sau chừng này ngày thì nhắc nạp danh sách mới. Không tự xóa gì cả:
 // không có bản mới thì cứ dùng bản đang có.
 export const LIST_REMIND_DAYS = 3;
@@ -194,25 +182,7 @@ export function replaceItems(records, { nguon = '' } = {}) {
 
 /* ---------- Counting ---------- */
 
-/**
- * Đếm lại: người kiểm đếm lại món này và ra con số khác lần trước.
- * Không sửa hay xóa số cũ của ai, mà ghi thêm một dòng chênh lệch
- * (ví dụ đã kiểm 10, đếm lại còn 9 thì ghi -1). Nhờ vậy lịch sử vẫn đủ:
- * ai đếm 10, ai đếm lại còn 9, lúc nào.
- *
- * Trả về dòng đã ghi, hoặc null nếu con số không đổi.
- */
-export function recount(code, newTotal, { note = '' } = {}) {
-  const target = Math.max(0, Math.round(n(newTotal, 0)));
-  const row = summary().find(r => r.code === code);
-  const before = row ? row.counted : 0;
-  const delta = target - before;
-  if (delta === 0) return null;
-  const ghiChu = [`Đếm lại: ${before} → ${target}`, String(note || '').trim()].filter(Boolean).join('. ');
-  return addCount(code, { ok: delta, note: ghiChu, recount: { before, after: target } });
-}
-
-export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDemLai = null } = {}) {
+export function addCount(code, { ok = 0, damaged = 0, note = '' } = {}) {
   if (isClosed()) { emit('stocktake:locked', { code }); return null; }
   if (!canCount()) { emit('stocktake:denied', { code, viec: 'nhập số kiểm' }); return null; }
   const okQty = n(ok, 0);
@@ -223,27 +193,17 @@ export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDem
     ok: okQty,
     damaged: dmgQty,
     note: String(note || '').trim(),
-    ...(lanDemLai ? { recount: lanDemLai } : {}),
     by: config.whoami(),
     byId: config.whoamiId(),
     device: config.get('deviceId'),
     at: new Date().toISOString(),
   });
-  if (lanDemLai) {
-    ghi('kiem.demlai', {
-      code, so: okQty,
-      truoc: `đã kiểm ${lanDemLai.before}`,
-      sau: `đếm lại ${lanDemLai.after}`,
-      detail: `${okQty > 0 ? '+' : ''}${okQty}`,
-    });
-  } else {
-    ghi('kiem.them', {
-      code,
-      so: okQty,
-      detail: [okQty ? `${okQty < 0 ? 'trừ' : 'đủ'} ${Math.abs(okQty)}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
-        .filter(Boolean).join(', '),
-    });
-  }
+  ghi('kiem.them', {
+    code,
+    so: okQty,
+    detail: [okQty ? `${okQty < 0 ? 'trừ' : 'đủ'} ${Math.abs(okQty)}` : '', dmgQty ? `hư ${dmgQty}` : '', String(note || '').trim()]
+      .filter(Boolean).join(', '),
+  });
   emit('stocktake:counted', { code, entry: rec });
   return rec;
 }
@@ -253,7 +213,7 @@ export function addCount(code, { ok = 0, damaged = 0, note = '', recount: lanDem
  *  - đợt kiểm đã chốt: không ai (mở lại đợt kiểm trước);
  *  - ai có quyền "Sửa, xóa lần nhập của người khác" (mặc định quản lý trở lên):
  *    sửa được mọi lần nhập, có ghi nhật ký;
- *  - người khác: không sửa lần cũ, chỉ nhập thêm, trừ bớt hoặc Đếm lại.
+ *  - người khác: không sửa lần cũ, chỉ nhập thêm hoặc trừ bớt.
  */
 export function canModifyEntry(entry) {
   if (!entry || isClosed()) return false;
@@ -282,9 +242,16 @@ export function editCount(id, patch) {
   if (patch.ok !== undefined) next.ok = n(patch.ok, 0);
   if (patch.damaged !== undefined) next.damaged = n(patch.damaged, 0);
   if (patch.note !== undefined) next.note = String(patch.note).trim();
-  next.editedAt = new Date().toISOString();
+  const now = new Date().toISOString();
+  next.editedAt = now;
   next.editedBy = config.whoami();
   next.editedById = config.whoamiId();
+  // Giữ đủ mọi lần sửa (trước → sau) ngay trong lần nhập, để quản trị xem lại.
+  next.edits = [...(Array.isArray(cur.edits) ? cur.edits : []), {
+    at: now, by: next.editedBy, byId: next.editedById,
+    from: { ok: cur.ok || 0, damaged: cur.damaged || 0, note: cur.note || '' },
+    to: { ok: next.ok || 0, damaged: next.damaged || 0, note: next.note || '' },
+  }];
   ghi('kiem.sua', {
     code: cur.code,
     truoc: `đủ ${cur.ok || 0}, hư ${cur.damaged || 0}`,

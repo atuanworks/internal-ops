@@ -30,9 +30,9 @@ function mount({ view, params }) {
   let statusFilter = params?.filter || 'all';
   let listHost, recentHost, statsHost, filterHost;
   const skipPromptKeys = new Set();
-  const expandedHistoryCodes = new Set();
   let frozenOrder = null;   // giữ nguyên thứ tự dòng khi vừa nhập, không cho nhảy lung tung
   let detailCode = null;    // mã đang mở ở khung chi tiết
+  let sheetPanel = null;    // phần phụ đang mở trong ngăn: extra | history | peers
   const LIST_LIMIT = 200;
 
   const searchInput = el('input', {
@@ -174,7 +174,6 @@ function mount({ view, params }) {
       case 'low': return rows.filter(r => r.status === 'low');
       case 'ok': return rows.filter(r => r.status === 'ok');
       case 'over': return rows.filter(r => r.status === 'over' || r.status === 'adhoc');
-      case 'recount': return rows.filter(st.needsRecount);
       case 'dupes': return rows.filter(r => {
         const k = st.nameKey(r.name);
         return k && sameNames.has(k);
@@ -190,19 +189,17 @@ function mount({ view, params }) {
       return k && sameNames.has(k);
     }).length;
 
-    const recountCount = allRows.filter(st.needsRecount).length;
     const opts = [
       { value: 'all', label: 'Tất cả', count: allRows.length },
       { value: 'none', label: 'Chưa kiểm', count: allRows.filter(r => r.status === 'none').length },
       { value: 'low', label: 'Đang thiếu', count: allRows.filter(r => r.status === 'low').length },
       { value: 'ok', label: 'Đã đủ', count: allRows.filter(r => r.status === 'ok').length },
       { value: 'over', label: 'Thừa / Mới', count: allRows.filter(r => r.status === 'over' || r.status === 'adhoc').length },
-      ...(recountCount ? [{ value: 'recount', label: 'Cần đếm lại', count: recountCount }] : []),
       ...(dupeCount ? [{ value: 'dupes', label: 'Cùng tên khác mã', count: dupeCount }] : []),
     ];
 
     if (statusFilter === 'dupes' && !dupeCount) statusFilter = 'all';
-    if (statusFilter === 'recount' && !recountCount) statusFilter = 'all';
+    if (statusFilter === 'recount') statusFilter = 'all';
 
     filterHost.append(pills(opts, {
       value: statusFilter,
@@ -356,7 +353,7 @@ function mount({ view, params }) {
   function rowEl(row, sameNames) {
     const key = st.nameKey(row.name);
     const peerCount = key ? Math.max(0, (sameNames?.get(key) || []).length - 1) : 0;
-    const entries = row.counted > 0 ? st.entriesFor(row.code) : [];
+    const entries = row.entries > 0 ? st.entriesFor(row.code) : [];
     const last = entries[0];
     const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
 
@@ -398,14 +395,15 @@ function mount({ view, params }) {
       onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(); } },
     }, [
       // Đã có người nhập số (thừa, thiếu hay đủ đều vậy): nhãn ở góc phải trên.
-      row.entries > 0 ? el('span', { class: 'r-done', title: 'Mã này đã có người kiểm' }, [
-        el('i', { class: 'ph-bold ph-check', 'aria-hidden': 'true' }), 'Đã kiểm',
+      row.entries > 0 ? el('span', { class: 'r-tags' }, [
+        el('span', { class: 'r-done', title: 'Mã này đã có người kiểm' }, [
+          el('i', { class: 'ph-bold ph-check', 'aria-hidden': 'true' }), 'Đã kiểm',
+        ]),
       ]) : null,
       el('span', { class: 'r-code mono', text: row.code }),
       el('div', { class: 'r-name' }, [
         el('span', { class: 'r-title', text: row.name, title: row.name }),
         peerCount ? el('span', { class: 'r-peers', title: `${peerCount} mã khác cùng tên` }, [el('i', { class: 'ph ph-stack' }), String(peerCount)]) : null,
-        st.needsRecount(row) ? el('span', { class: 'r-recount', title: 'Lệch hơn 10% so với sổ sách, nên có người đếm lại' }, [el('i', { class: 'ph-bold ph-flag' }), 'Cần đếm lại']) : null,
         el('span', { class: 'r-sub' }, [
           el('span', { class: 'mono', text: row.code }),
           row.location ? el('span', { text: ` · ${row.location}` }) : null,
@@ -429,6 +427,7 @@ function mount({ view, params }) {
   }
 
   function openDetail(code) {
+    if (detailCode !== code) sheetPanel = null;
     detailCode = code;
     drawer.hidden = false;
     drawerBackdrop.hidden = false;
@@ -602,116 +601,66 @@ function mount({ view, params }) {
   /* ---------- Card & Same-name modal ---------- */
 
   /**
-   * Đếm lại một món. Ví dụ: đã ghi 10, đếm lại chỉ còn 9.
-   * Người kiểm gõ 9, app tự ghi -1 kèm ghi chú "Đếm lại: 10 → 9".
+   * Ngăn nhập số. Chỉ để lộ thứ dùng mỗi lần: tên hàng, con số, ô nhập, nút lưu.
+   * Hư / ghi chú, lịch sử, mã cùng tên cất sau nút ở hàng dưới, bấm mới mở.
    */
-  function openRecount(row) {
-    const totalIn = el('input', {
-      class: 'input input-num recount-input', type: 'number', inputmode: 'numeric',
-      min: '0', step: '1', value: String(row.counted),
-      'aria-label': `Số đếm lại của ${row.name}`,
-    });
-    const noteIn = el('input', { class: 'input', placeholder: 'Lý do nếu có (đếm sót, nhập trùng, chuyển kho...)' });
-    const preview = el('div', { class: 'recount-preview' });
-
-    const paintPreview = () => {
-      const target = Math.max(0, Math.round(n(totalIn.value, 0)));
-      const delta = target - row.counted;
-      clear(preview);
-      if (totalIn.value === '' || delta === 0) {
-        preview.className = 'recount-preview';
-        preview.append(el('span', { text: 'Bằng số đã ghi, không có gì thay đổi.' }));
-        return;
-      }
-      preview.className = `recount-preview ${delta < 0 ? 'is-minus' : 'is-plus'}`;
-      preview.append(
-        el('span', { class: 'num', text: fmt(row.counted) }),
-        el('i', { class: 'ph ph-arrow-right' }),
-        el('b', { class: 'num', text: fmt(target) }),
-        el('span', { class: 'recount-delta num', text: `${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta))}` }),
-        el('span', { class: 'small', text: delta < 0 ? `sẽ trừ ${fmt(-delta)}` : `sẽ cộng thêm ${fmt(delta)}` }),
-      );
-    };
-    totalIn.addEventListener('input', paintPreview);
-    paintPreview();
-
-    const luu = () => {
-      const target = Math.max(0, Math.round(n(totalIn.value, 0)));
-      const rec = st.recount(row.code, target, { note: noteIn.value });
-      if (!rec) { toast('Số đếm lại bằng số đã ghi', { ms: 1800 }); return; }
-      const delta = rec.ok;
-      toast(`${row.name}: ${fmt(row.counted)} → ${fmt(target)} (${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta))})`, { kind: 'ok' });
-      paintAll();
-    };
-    let hop = null;
-    totalIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); luu(); hop?.close(); } });
-
-    hop = modal({
-      title: `Đếm lại: ${row.name}`,
-      body: [
-        el('p', { class: 'small muted', style: 'margin-top:0' }, [
-          `Đã ghi ${fmt(row.counted)}${row.bookQty ? ` / sổ sách ${fmt(row.bookQty)}` : ''}. Gõ số đếm được lần này, app ghi thêm phần chênh lệch. Số cũ của mọi người vẫn giữ trong lịch sử.`,
-        ]),
-        field({ label: 'Đếm lại được', control: totalIn }),
-        preview,
-        field({ label: 'Lý do', control: noteIn }),
-      ],
-      actions: [
-        { label: 'Hủy', class: 'btn-ghost' },
-        { label: 'Lưu số đếm lại', class: 'btn-primary', onClick: luu },
-      ],
-    });
-    setTimeout(() => { totalIn.focus(); totalIn.select(); }, 60);
-  }
-
   function card(row, sameNames) {
-    const satisfied = row.bookQty > 0 && row.counted >= row.bookQty;
     const remaining = row.bookQty > row.counted ? row.bookQty - row.counted : 0;
     const rowNameKey = st.nameKey(row.name);
     const group = rowNameKey ? (sameNames?.get(rowNameKey) || []) : [];
     const peers = group.filter(r => r.code !== row.code);
+    const entries = st.entriesFor(row.code);
+    const khoa = st.isClosed() || !st.canCount();
+    const diff = row.counted - row.bookQty;
+    const statusText = row.counted === 0 && !entries.length ? 'Chưa kiểm'
+      : row.adhoc ? 'Ngoài danh sách'
+      : diff > 0 ? `Thừa ${fmt(diff)}`
+      : diff < 0 ? `Thiếu ${fmt(-diff)}`
+      : 'Đủ';
 
     const okIn = el('input', {
-      class: 'input input-num', type: 'number', inputmode: 'numeric',
-      value: '1', step: '1', 'aria-label': `Số lượng đủ của ${row.name}`,
+      class: 'qs-num', type: 'number', inputmode: 'numeric', step: '1', value: '1',
+      'aria-label': `Số lượng đếm được của ${row.name}`,
     });
     const dmgIn = el('input', {
-      class: 'input input-num', type: 'number', inputmode: 'numeric',
-      placeholder: '0', step: '1', 'aria-label': `Số lượng hư của ${row.name}`,
+      class: 'input input-num', type: 'number', inputmode: 'numeric', step: '1', placeholder: '0',
+      'aria-label': `Số lượng hư của ${row.name}`,
     });
     const noteIn = el('input', {
-      class: 'input', type: 'text',
-      placeholder: 'Ghi chú (vỡ, sai tên, vị trí...)',
+      class: 'input', type: 'text', placeholder: 'Vỡ, sai tên, để chỗ khác...',
       'aria-label': `Ghi chú của ${row.name}`,
     });
+
+    const saveBtn = el('button', { class: 'qs-save', type: 'button' });
+    const paintSave = () => {
+      const v = n(okIn.value, 0);
+      clear(saveBtn);
+      saveBtn.classList.toggle('is-minus', v < 0);
+      saveBtn.append(
+        el('i', { class: `ph-bold ${v < 0 ? 'ph-minus' : 'ph-check'}` }),
+        el('span', { text: v < 0 ? `Trừ ${fmt(-v)}` : `Lưu ${fmt(v)}` }),
+      );
+    };
+    const reset = () => { okIn.value = '1'; dmgIn.value = ''; noteIn.value = ''; paintSave(); };
 
     const saveSingle = ({ ok, dmg, note }) => {
       if (!st.addCount(row.code, { ok, damaged: dmg, note })) return;
       baoDaNhap(row, ok, dmg, note);
       sinkToEnd(row.code);
-      okIn.value = '1'; dmgIn.value = '';
-      addLabel();
+      reset();
       paintAll();
       dongTrenDienThoai();
     };
-
     const submit = () => {
       const ok = n(okIn.value, 0);
       const dmg = n(dmgIn.value, 0);
       const note = noteIn.value.trim();
-      if (ok === 0 && dmg === 0 && !note) {
-        toast('Nhập số lượng hoặc ghi chú trước khi cộng', { kind: 'bad' });
-        okIn.focus();
-        return;
-      }
+      if (ok === 0 && dmg === 0 && !note) { toast('Nhập số lượng trước khi lưu', { kind: 'bad' }); okIn.focus(); return; }
       if (peers.length && !skipPromptKeys.has(rowNameKey)) {
         openSameNameModal({
-          row,
-          peers,
-          initial: { ok, dmg, note },
-          fromSubmit: true,
+          row, peers, initial: { ok, dmg, note }, fromSubmit: true,
           onSaved: (savedCurrent) => {
-            if (savedCurrent) { okIn.value = '1'; dmgIn.value = ''; addLabel(); sinkToEnd(row.code); }
+            if (savedCurrent) { reset(); sinkToEnd(row.code); }
             paintAll();
             if (savedCurrent) dongTrenDienThoai();
           },
@@ -720,218 +669,125 @@ function mount({ view, params }) {
       }
       saveSingle({ ok, dmg, note });
     };
-
-    for (const input of [okIn, dmgIn, noteIn]) {
-      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    saveBtn.addEventListener('click', submit);
+    okIn.addEventListener('input', paintSave);
+    for (const i of [okIn, dmgIn, noteIn]) {
+      i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     }
+    paintSave();
 
-    const addButton = el('button', {
-      class: 'btn btn-primary card-submit-btn', type: 'button', onclick: submit,
-    }, [el('i', { class: 'ph ph-plus' }), el('span', { text: 'Nhập' })]);
+    const step = (d) => { okIn.value = String(n(okIn.value, 0) + d); paintSave(); };
 
-    function addLabel() {
-      const negative = n(okIn.value, 0) < 0;
-      addButton.classList.toggle('btn-danger', negative);
-      addButton.classList.toggle('btn-primary', !negative);
-      addButton.querySelector('span').textContent = negative ? 'Trừ' : 'Nhập';
-      addButton.querySelector('i').className = negative ? 'ph ph-minus' : 'ph ph-plus';
-    }
-    okIn.addEventListener('input', addLabel);
-
-    const stepMinus = el('button', {
-      class: 'stepper-btn', type: 'button', 'aria-label': 'Giảm 1',
-      onclick: () => { okIn.value = String(n(okIn.value, 0) - 1); addLabel(); },
-    }, [el('i', { class: 'ph ph-minus' })]);
-
-    const stepPlus = el('button', {
-      class: 'stepper-btn', type: 'button', 'aria-label': 'Tăng 1',
-      onclick: () => { okIn.value = String(n(okIn.value, 0) + 1); addLabel(); },
-    }, [el('i', { class: 'ph ph-plus' })]);
-
-    let peersToggle = null;
-    let peersBox = null;
-    if (peers.length) {
-      const caret = el('i', { class: 'ph ph-caret-down' });
-      peersToggle = el('button', {
-        class: 'chip chip-accent chip-btn',
-        type: 'button',
-        'aria-expanded': 'false',
-        title: 'Xem các sản phẩm khác cùng tên',
-        onclick: () => {
-          const open = peersBox.hidden;
-          peersBox.hidden = !open;
-          peersToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-          caret.className = open ? 'ph ph-caret-up' : 'ph ph-caret-down';
-        },
-      }, [
-        el('i', { class: 'ph ph-stack' }),
-        `Cùng tên (${peers.length} mã khác)`,
-        caret,
-      ]);
-
-      peersBox = el('div', { class: 'card-peers', hidden: true }, [
-        el('div', { class: 'card-peers-head' }, [
-          el('span', { text: `Các sản phẩm khác cùng tên (${peers.length}):` }),
-          el('button', {
-            class: 'btn btn-sm',
-            type: 'button',
-            onclick: () => openSameNameModal({
-              row,
-              peers,
-              initial: { ok: n(okIn.value, 0), dmg: n(dmgIn.value, 0), note: noteIn.value.trim() },
-              fromSubmit: false,
-              onSaved: (savedCurrent) => {
-                if (savedCurrent) { okIn.value = '1'; dmgIn.value = ''; addLabel(); }
-                paintAll();
-              },
-            }),
-          }, [el('i', { class: 'ph ph-checks' }), 'Kiểm kê cùng lúc']),
+    /* ----- phần chính ----- */
+    const head = el('header', { class: 'qs-head' }, [
+      el('div', { class: 'qs-title' }, [
+        el('h3', { class: 'qs-name', text: row.name, title: row.name }),
+        el('div', { class: 'qs-meta' }, [
+          el('span', { class: 'mono', text: row.code }),
+          row.location ? el('span', { text: row.location }) : null,
         ]),
-        el('div', { class: 'peer-list' }, peers.map(p => el('div', { class: 'peer-item' }, [
-          el('div', { class: 'peer-item-info' }, [
-            el('div', { class: 'peer-item-top' }, [
-              el('span', { class: 'mono', text: p.code }),
-              el('span', { text: p.name }),
-              p.location ? el('span', { class: 'muted' }, [el('i', { class: 'ph ph-map-pin' }), ' ', p.location]) : null,
-              el('span', { class: `chip ${STATUS[p.status].chip}`, text: STATUS[p.status].label }),
-            ]),
-            el('div', { class: 'peer-item-sub', text: `Sổ sách ${fmt(p.bookQty)} · Đã kiểm ${p.counted ? fmt(p.counted) : '0'}` }),
-          ]),
-          el('button', {
-            class: 'btn btn-sm btn-ghost',
-            type: 'button',
-            title: `Tìm mã ${p.code}`,
-            onclick: () => {
-              searchInput.value = p.code;
-              query = p.code;
-              clearBtn.hidden = false;
-              closeDetail();
-              paintList({ reorder: true });
-            },
-          }, [el('i', { class: 'ph ph-magnifying-glass' }), 'Xem']),
-        ]))),
-      ]);
-    }
-
-    const entries = st.entriesFor(row.code);
-    const pct = row.bookQty > 0 ? Math.min(100, Math.round((row.counted / row.bookQty) * 100)) : 0;
-    const statusColor = row.counted === 0 ? 'var(--fg-muted)' : STATUS[row.status].color;
-
-    // Một nhãn duy nhất nói rõ tình trạng kèm con số: "Thừa 197", "Thiếu 2", "Đủ".
-    const diff = row.counted - row.bookQty;
-    const statusText = row.counted === 0 ? 'Chưa kiểm'
-      : row.adhoc ? 'Ngoài danh sách'
-      : diff > 0 ? `Thừa ${fmt(diff)}`
-      : diff < 0 ? `Thiếu ${fmt(-diff)}`
-      : 'Đủ';
-
-    // Thẻ chỉ hiện trong ngăn chi tiết, đủ chỗ: mở sẵn ô Hư và Ghi chú, khỏi bấm thêm.
-    const extraBox = el('div', { class: 'card-extra' }, [
-      el('label', { class: 'card-extra-dmg' }, [el('span', { text: 'Hư' }), dmgIn]),
-      el('div', { class: 'card-extra-note' }, [noteIn]),
+      ]),
     ]);
 
-    // Dải "Đã kiểm" ở đầu thẻ: người khác nhìn là biết món này có người đếm rồi,
-    // ai đếm, lúc nào. Thẻ vẫn nhập thêm và đếm lại được như thường.
-    const khoaThe = st.isClosed() || !st.canCount();
-    let flag = null;
-    if (row.counted > 0 && entries.length) {
-      const nguoi = [...new Set(entries.map(e => e.by || 'Không rõ'))];
-      const last = entries[0];
-      flag = el('div', { class: 'card-flag' }, [
-        el('i', { class: 'ph-bold ph-check-circle' }),
-        el('b', { text: 'Đã kiểm' }),
-        el('span', { class: 'card-flag-who', text: nguoi.length > 1 ? `${nguoi[0]} +${nguoi.length - 1} người` : nguoi[0], title: nguoi.join(', ') }),
-        el('span', { class: 'card-flag-time', text: fmtTime(last.at), title: nhanDayDu(last) }),
-      ]);
-    }
+    const hero = el('section', { class: 'qs-hero' }, [
+      el('div', { class: 'qs-count num' }, [
+        el('b', { text: fmt(row.counted) }),
+        row.adhoc ? null : el('span', { text: `/ ${fmt(row.bookQty)}` }),
+      ]),
+      el('span', { class: `qs-status ${STATUS[row.status].chip}`, text: statusText }),
+    ]);
 
-    return el('article', { class: `card status-${row.status}${satisfied ? ' is-done' : ''}${row.counted > 0 ? ' is-counted' : ''}` }, [
-      flag,
-      el('div', { class: 'card-top' }, [
-        el('div', { class: 'card-id' }, [
-          el('div', { class: 'card-name', text: row.name, title: row.name }),
-          el('div', { class: 'card-meta' }, [
-            el('span', { class: 'c', text: row.code }),
-            row.location ? el('span', { class: 'card-loc' }, [el('i', { class: 'ph ph-map-pin' }), row.location]) : null,
-            peersToggle,
-          ]),
-        ]),
-        el('div', { class: 'card-ratio-box' }, [
-          el('div', { class: 'card-ratio num' }, [
-            el('span', { class: 'ratio-cur', style: row.counted ? `color:${statusColor}` : '', text: fmt(row.counted) }),
-            row.bookQty > 0 ? el('span', { class: 'ratio-sep', text: ` / ${fmt(row.bookQty)}` }) : null,
-          ]),
-          el('span', { class: `chip ${STATUS[row.status].chip} card-status`, text: statusText }),
-        ]),
+    const entry = khoa ? el('div', { class: 'qs-locked' }, [
+      el('i', { class: 'ph ph-lock-simple' }),
+      st.isClosed() ? 'Đợt kiểm đã chốt, chỉ xem.' : 'Tài khoản này chỉ được xem.',
+    ]) : el('section', { class: 'qs-entry' }, [
+      el('div', { class: 'qs-pad' }, [
+        el('button', { class: 'qs-step', type: 'button', 'aria-label': 'Giảm 1', onclick: () => step(-1) }, [el('i', { class: 'ph-bold ph-minus' })]),
+        okIn,
+        el('button', { class: 'qs-step', type: 'button', 'aria-label': 'Tăng 1', onclick: () => step(1) }, [el('i', { class: 'ph-bold ph-plus' })]),
       ]),
-      row.bookQty > 0 ? el('div', { class: 'meter card-progress-bar' }, [
-        el('span', { style: `width:${pct}%;background:${statusColor}` }),
-      ]) : null,
-      peersBox,
-      !khoaThe ? null : el('div', { class: 'card-locked small' }, [
-        el('i', { class: 'ph ph-lock-simple' }), st.isClosed() ? 'Đợt kiểm đã chốt, chỉ xem.' : 'Tài khoản này chỉ được xem, không nhập số.',
-      ]),
-      khoaThe ? null : el('div', { class: 'card-actions' }, [
-        el('div', { class: 'stepper' }, [stepMinus, okIn, stepPlus]),
-        addButton,
+      el('div', { class: 'qs-go' }, [
         remaining > 0 ? el('button', {
-          class: 'btn btn-soft card-match-btn', type: 'button',
-          title: `Nhập thêm ${fmt(remaining)} để khớp đủ sổ sách`,
-          onclick: () => { okIn.value = String(remaining); addLabel(); submit(); },
-        }, [el('i', { class: 'ph ph-check' }), `Đủ +${fmt(remaining)}`]) : null,
+          class: 'qs-full', type: 'button', title: `Nhập ${fmt(remaining)} cho khớp sổ sách`,
+          onclick: () => { okIn.value = String(remaining); paintSave(); submit(); },
+        }, [el('span', { text: 'Đủ' }), el('b', { class: 'num', text: `+${fmt(remaining)}` })]) : null,
+        saveBtn,
       ]),
-      khoaThe ? null : extraBox,
-      khoaThe || !(row.counted > 0) ? null : el('div', { class: 'card-links' }, [
-        row.counted > 0 ? el('button', {
-          class: 'card-link', type: 'button',
-          title: 'Đếm lại món này: nhập con số đếm được lần này, app tự trừ hoặc cộng phần chênh',
-          onclick: () => openRecount(row),
-        }, [el('i', { class: 'ph ph-arrow-counter-clockwise' }), 'Đếm lại']) : null,
-      ]),
-      entries.length ? historySection(row, entries) : null,
     ]);
-  }
 
-  /** Lịch sử gọn: một dòng tóm tắt lần mới nhất, bấm mới xem đủ. */
-  function historySection(row, entries) {
-    const isExpanded = expandedHistoryCodes.has(row.code);
-    const last = entries[0];
-    const toggle = () => {
-      if (isExpanded) expandedHistoryCodes.delete(row.code);
-      else expandedHistoryCodes.add(row.code);
-      paintList();
+    /* ----- phần phụ: cất sau nút ----- */
+    const panels = {
+      extra: () => el('div', { class: 'qs-panel qs-extra' }, [
+        el('label', { class: 'qs-field' }, [el('span', { text: 'Số hư' }), dmgIn]),
+        el('label', { class: 'qs-field is-wide' }, [el('span', { text: 'Ghi chú' }), noteIn]),
+      ]),
+      history: () => el('div', { class: 'qs-panel qs-history' }, entries.map(e => historyRow(e, { onChange: paintAll }))),
+      peers: () => el('div', { class: 'qs-panel qs-peers' }, [
+        ...peers.map(p => el('button', {
+          class: 'qs-peer', type: 'button', title: `Mở mã ${p.code}`,
+          onclick: () => openDetail(p.code),
+        }, [
+          el('span', { class: 'mono', text: p.code }),
+          el('span', { class: 'qs-peer-name', text: p.location || p.name }),
+          el('span', { class: 'num', text: `${fmt(p.counted)}/${fmt(p.bookQty)}` }),
+          el('i', { class: 'ph ph-caret-right' }),
+        ])),
+        khoa ? null : el('button', {
+          class: 'btn btn-sm btn-soft', type: 'button',
+          onclick: () => openSameNameModal({
+            row, peers, fromSubmit: false,
+            initial: { ok: n(okIn.value, 0), dmg: n(dmgIn.value, 0), note: noteIn.value.trim() },
+            onSaved: (savedCurrent) => { if (savedCurrent) reset(); paintAll(); },
+          }),
+        }, [el('i', { class: 'ph ph-checks' }), 'Kiểm cùng lúc các mã này']),
+      ]),
     };
-    const lastQty = `${last.ok > 0 ? '+' : ''}${fmt(last.ok ?? 0)}${last.damaged ? ` · ${fmt(last.damaged)} hư` : ''}`;
+    const tools = [
+      khoa ? null : { id: 'extra', icon: 'ph-note-pencil', label: 'Hư / ghi chú' },
+      entries.length ? { id: 'history', icon: 'ph-clock-counter-clockwise', label: `Lịch sử (${entries.length})` } : null,
+      peers.length ? { id: 'peers', icon: 'ph-stack', label: `Cùng tên (${peers.length})` } : null,
+    ].filter(Boolean);
+    if (sheetPanel && !tools.some(t => t.id === sheetPanel)) sheetPanel = null;
 
-    return el('div', { class: `card-history${isExpanded ? ' is-open' : ''}` }, [
-      el('button', { class: 'card-history-sum', type: 'button', onclick: toggle, 'aria-expanded': isExpanded ? 'true' : 'false' }, [
-        avatar(people.de(last.byId, last.by), { size: 20, title: last.by || '' }),
-        el('span', { class: 'hs-who', text: last.by || 'Không rõ' }),
-        el('span', { class: 'hs-time', text: fmtTime(last.at), title: nhanDayDu(last) }),
-        el('span', { class: 'hs-qty num', text: lastQty }),
-        el('span', { class: 'hs-count', text: entries.length > 1 ? `${fmt(entries.length)} lần` : '' }),
-        el('i', { class: `ph ${isExpanded ? 'ph-caret-up' : 'ph-caret-down'}` }),
-      ]),
-      isExpanded ? el('div', { class: 'card-history-list is-expanded' },
-        entries.map(e => historyRow(e, { onChange: paintAll })),
-      ) : null,
+    const panelHost = el('div');
+    const toolBar = el('nav', { class: 'qs-tools' });
+    const paintTools = () => {
+      clear(toolBar); clear(panelHost);
+      for (const t of tools) {
+        const on = sheetPanel === t.id;
+        toolBar.append(el('button', {
+          class: `qs-tool${on ? ' is-on' : ''}`, type: 'button', 'aria-expanded': on ? 'true' : 'false',
+          onclick: () => { sheetPanel = on ? null : t.id; paintTools(); },
+        }, [
+          el('i', { class: `ph ${t.icon}` }),
+          el('span', { text: t.label }),
+        ]));
+      }
+      if (sheetPanel) panelHost.append(panels[sheetPanel]());
+    };
+    paintTools();
+
+    return el('article', { class: `qs status-${row.status}${entries.length ? ' is-counted' : ''}` }, [
+      head, hero, entry,
+      tools.length ? toolBar : null,
+      panelHost,
     ]);
   }
 
+  /** Một lần nhập trong lịch sử. Đã sửa thì có tag; quản trị bấm tag xem sửa gì. */
   function historyRow(entry, { onChange = paintAll } = {}) {
     const item = st.itemByCode(entry.code);
-    // Nhân viên không sửa lần nhập cũ (chỉ nhập thêm, trừ bớt hoặc Đếm lại).
+    // Nhân viên không sửa lần nhập cũ (chỉ nhập thêm hoặc trừ bớt).
     // Quản lý, quản trị sửa hoặc xóa được, có ghi nhật ký. Đợt đã chốt: không ai.
     const canEdit = st.canModifyEntry(entry);
+    const laAdmin = auth.user()?.role === 'admin';
 
     let qtyNode;
     if (canEdit) {
       qtyNode = el('input', {
         class: 'input input-num hist-qty-edit num', type: 'number', inputmode: 'numeric', step: '1',
         value: String(entry.ok ?? 0),
-        title: 'Quản lý sửa số của lần nhập này',
-        'aria-label': `Sửa số đủ của lần nhập lúc ${fmtTime(entry.at)}`,
+        'aria-label': `Sửa số của lần nhập lúc ${fmtTime(entry.at)}`,
       });
       const luuSua = () => {
         const v = Math.round(n(qtyNode.value, 0));
@@ -944,29 +800,28 @@ function mount({ view, params }) {
       qtyNode.addEventListener('change', luuSua);
       qtyNode.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); qtyNode.blur(); } });
     } else {
-      qtyNode = el('span', {
-        class: 'hist-qty-ro num',
-        title: st.isClosed() ? 'Đợt kiểm đã chốt' : 'Muốn sửa thì dùng Đếm lại, hoặc nhờ quản lý',
-        text: `${entry.ok > 0 ? '+' : ''}${fmt(entry.ok ?? 0)} đủ`,
-      });
+      qtyNode = el('span', { class: 'hist-qty-ro num', text: `${entry.ok > 0 ? '+' : ''}${fmt(entry.ok ?? 0)}` });
     }
 
+    const tagSua = entry.editedAt ? el(laAdmin ? 'button' : 'span', {
+      class: `tag-edited${laAdmin ? ' is-link' : ''}`,
+      type: laAdmin ? 'button' : null,
+      title: laAdmin ? 'Xem lịch sử sửa' : `Đã sửa bởi ${entry.editedBy || 'không rõ'} lúc ${fmtDateTime(entry.editedAt)}`,
+      onclick: laAdmin ? () => openEditHistory(entry, item) : null,
+    }, [el('i', { class: 'ph-bold ph-pencil-simple' }), 'Đã sửa']) : null;
+
     return el('div', { class: `hist-row${canEdit ? ' is-mine' : ''}` }, [
-      avatar(people.de(entry.byId, entry.by), { size: 24, title: entry.by || '' }),
+      avatar(people.de(entry.byId, entry.by), { size: 28, title: entry.by || '' }),
       el('div', { class: 'hist-info' }, [
         el('div', { class: 'hist-meta' }, [
           el('span', { class: 'hist-who', text: entry.by || 'Không rõ' }),
-          el('span', { class: 'feed-dot', text: '·' }),
           el('span', { class: 'hist-time', text: fmtTime(entry.at), title: nhanDayDu(entry) }),
-          entry.editedAt ? el('span', { class: 'feed-edited', title: nhanDayDu(entry) }, [
-            el('i', { class: 'ph ph-pencil-simple' }), ' đã sửa',
-          ]) : null,
+          tagSua,
         ]),
-        entry.note ? el('div', { class: 'hist-note', text: entry.note }) : null,
+        entry.note || entry.damaged ? el('div', { class: 'hist-note', text: [entry.damaged ? `${fmt(entry.damaged)} hư` : '', entry.note].filter(Boolean).join(' · ') }) : null,
       ]),
       el('div', { class: 'hist-right' }, [
         qtyNode,
-        entry.damaged ? el('span', { class: 'feed-dmg', text: `+${fmt(entry.damaged)} hư` }) : null,
         canEdit ? el('button', {
           class: 'btn btn-icon btn-xs btn-ghost hist-del', type: 'button',
           title: 'Xóa lần nhập này',
@@ -975,20 +830,44 @@ function mount({ view, params }) {
             const okDel = await confirm({
               title: 'Xóa lần nhập',
               message: `Xóa lần nhập ${fmt(entry.ok)}${entry.damaged ? ` + ${fmt(entry.damaged)} hư` : ''} của ${item?.name || entry.code}?`,
-              detail: 'Số kiểm sẽ bị trừ lại tương ứng.',
+              detail: 'Số kiểm sẽ bị trừ lại tương ứng. Việc xóa được ghi vào Nhật ký.',
               confirmLabel: 'Xóa', danger: true,
             });
             if (!okDel) return;
-            if (!st.removeCount(entry._id)) {
-              toast('Không xóa được lần nhập này', { kind: 'bad' });
-              return;
-            }
+            if (!st.removeCount(entry._id)) { toast('Không xóa được lần nhập này', { kind: 'bad' }); return; }
             toast('Đã xóa lần nhập', { kind: 'ok' });
             onChange();
           },
         }, [el('i', { class: 'ph ph-trash' })]) : null,
       ]),
     ]);
+  }
+
+  /** Quản trị xem một lần nhập đã bị sửa những gì: ai, lúc nào, trước → sau. */
+  function openEditHistory(entry, item) {
+    const goc = entry.edits?.[0]?.from;
+    const moTa = (v) => [`${fmt(v.ok || 0)} đủ`, v.damaged ? `${fmt(v.damaged)} hư` : '', v.note ? `"${v.note}"` : ''].filter(Boolean).join(', ');
+    const rows = Array.isArray(entry.edits) && entry.edits.length
+      ? entry.edits.slice().reverse().map(e => el('div', { class: 'edit-log-row' }, [
+          avatar(people.de(e.byId, e.by), { size: 26, title: e.by || '' }),
+          el('div', { class: 'edit-log-info' }, [
+            el('div', {}, [el('b', { text: e.by || 'Không rõ' }), el('span', { class: 'muted', text: ` · ${fmtDateTime(e.at)}` })]),
+            el('div', { class: 'edit-log-change' }, [
+              el('span', { class: 'edit-from', text: moTa(e.from) }),
+              el('i', { class: 'ph ph-arrow-right' }),
+              el('span', { class: 'edit-to', text: moTa(e.to) }),
+            ]),
+          ]),
+        ]))
+      : [el('p', { class: 'small muted', text: `Sửa lần cuối bởi ${entry.editedBy || 'không rõ'} lúc ${fmtDateTime(entry.editedAt)}. Lần sửa này có từ trước khi app lưu chi tiết, nên không còn số trước khi sửa.` })];
+    modal({
+      title: 'Lịch sử sửa',
+      body: [
+        el('p', { class: 'small muted', style: 'margin-top:0', text: `${item?.name || entry.code} · nhập bởi ${entry.by || 'không rõ'} lúc ${fmtDateTime(entry.at)}${goc ? ` · số gốc: ${moTa(goc)}` : ''}` }),
+        el('div', { class: 'edit-log' }, rows),
+      ],
+      actions: [{ label: 'Đóng', class: 'btn-ghost' }],
+    });
   }
 
   /**

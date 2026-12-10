@@ -79,11 +79,3 @@ assert.equal(st.isClosed(), false);
 assert.notEqual(st.addCount('Z33', { ok: 1 }), null);
 console.log('PASS  chốt thì khóa nhập và sửa, mở lại thì nhập tiếp được');
 
-// 7. Needs-recount flag: counted and off by more than 10% of the book quantity.
-assert.equal(st.needsRecount({ counted: 0, bookQty: 10 }), false);
-assert.equal(st.needsRecount({ counted: 10, bookQty: 10 }), false);
-assert.equal(st.needsRecount({ counted: 95, bookQty: 100 }), false);
-assert.equal(st.needsRecount({ counted: 80, bookQty: 100 }), true);
-assert.equal(st.needsRecount({ counted: 2, bookQty: 1 }), true);
-assert.equal(st.needsRecount({ counted: 5, bookQty: 0, adhoc: true }), false);
-console.log('PASS  đánh dấu cần đếm lại khi lệch quá 10%');

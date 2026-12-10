@@ -9,7 +9,7 @@ export const ROLE_RANK = { admin: 3, manager: 2, staff: 1 };
 export const LEVELS = ['staff', 'manager', 'admin'];
 
 export const PERMS = [
-  { id: 'kiem',       nhom: 'Kiểm kê',   label: 'Nhập số kiểm, trừ bớt, đếm lại', help: 'Việc chính khi đi đếm hàng.', def: 'staff' },
+  { id: 'kiem',       nhom: 'Kiểm kê',   label: 'Nhập số kiểm, trừ bớt', help: 'Việc chính khi đi đếm hàng.', def: 'staff' },
   { id: 'hangmoi',    nhom: 'Kiểm kê',   label: 'Thêm hàng ngoài danh sách',       help: 'Gặp món không có trong sổ sách thì thêm vào để đếm.', def: 'staff' },
   { id: 'sualannhap', nhom: 'Kiểm kê',   label: 'Sửa, xóa lần nhập của người khác', help: 'Mọi lần sửa đều ghi vào Nhật ký.', def: 'manager' },
   { id: 'danhmuc',    nhom: 'Danh mục',  label: 'Nạp file và sửa danh mục',          help: 'Nạp Excel, thêm, sửa, xóa mã trong sổ sách.', def: 'manager' },
