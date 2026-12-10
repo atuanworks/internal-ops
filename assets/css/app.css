@@ -3460,6 +3460,22 @@ input[type="checkbox"]:disabled { opacity: .45; cursor: not-allowed; }
   transition: background-color .12s ease;
 }
 .inv-row:last-child { border-bottom: 0; }
+
+/* Nhãn "Đã kiểm" ở góc phải trên của dòng, có dòng đã nhập là hiện,
+   không phân biệt thừa hay thiếu. Chừa chỗ phía trên để không đè lên số. */
+.inv-row { position: relative; }
+.inv-row.is-done { padding-top: 20px; }
+.r-done {
+  position: absolute; top: 0; right: 0;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 8px 2px 7px;
+  border-radius: 0 0 0 8px;
+  background: var(--a-600); color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 1.35;
+  letter-spacing: .01em;
+  pointer-events: none;
+}
+.r-done .ph-bold { font-size: 11px; }
 .inv-row:hover { background: color-mix(in srgb, var(--fg) 3%, var(--surface)); }
 .inv-row:focus-visible { outline: 2px solid var(--a-600); outline-offset: -2px; }
 .inv-row.is-open { background: color-mix(in srgb, var(--a-600) 8%, var(--surface)); border-left-color: var(--a-600); }

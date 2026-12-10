@@ -391,12 +391,16 @@ function mount({ view, params }) {
 
     const open = () => openDetail(row.code);
     return el('div', {
-      class: `inv-row status-${row.status}${row.counted > 0 ? ' is-counted' : ''}${detailCode === row.code ? ' is-open' : ''}`,
+      class: `inv-row status-${row.status}${row.counted > 0 ? ' is-counted' : ''}${row.entries > 0 ? ' is-done' : ''}${detailCode === row.code ? ' is-open' : ''}`,
       role: 'listitem', tabindex: '0',
       'data-code': row.code,
       onclick: open,
       onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(); } },
     }, [
+      // Đã có người nhập số (thừa, thiếu hay đủ đều vậy): nhãn ở góc phải trên.
+      row.entries > 0 ? el('span', { class: 'r-done', title: 'Mã này đã có người kiểm' }, [
+        el('i', { class: 'ph-bold ph-check', 'aria-hidden': 'true' }), 'Đã kiểm',
+      ]) : null,
       el('span', { class: 'r-code mono', text: row.code }),
       el('div', { class: 'r-name' }, [
         el('span', { class: 'r-title', text: row.name, title: row.name }),
