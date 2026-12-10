@@ -70,7 +70,7 @@ Repo → **Settings → Pages → Branch: main / root → Save**.
 Link có dạng `https://TEN.github.io/kiem-ke/`.
 
 > Cách đang dùng: cả web và API cùng trên Vercel (`vercel --prod`), region
-> `sin1`. Bản chạy thật: https://kiemke-web-five.vercel.app
+> `sin1`. Bản chạy thật: https://kiemke-app.vercel.app
 
 ### 2.4. Nối hai bên
 

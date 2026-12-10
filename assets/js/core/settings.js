@@ -13,31 +13,23 @@ export function openSettings() {
   const nameIn   = el('input', { class: 'input', value: cfg.userName, placeholder: 'Ví dụ: Chị Loan' });
   const orgIn    = el('input', { class: 'input', value: cfg.orgName, placeholder: 'Tên công ty hoặc cửa hàng' });
   const branchIn = el('input', { class: 'input', value: cfg.branch, placeholder: 'Ví dụ: 451 NTT' });
-  const apiIn    = el('input', { class: 'input', value: cfg.apiBase, placeholder: 'https://ten-api.vercel.app', spellcheck: 'false' });
-  const wsIn     = el('input', { class: 'input', value: cfg.workspace, placeholder: 'Ví dụ: 451ntt', spellcheck: 'false' });
-  const keyIn    = el('input', { class: 'input', value: cfg.workspaceKey, placeholder: 'Chỉ dùng khi chưa có tài khoản', spellcheck: 'false' });
-  const gidIn    = el('input', { class: 'input', value: cfg.googleClientId, placeholder: '...apps.googleusercontent.com', spellcheck: 'false' });
   const daysIn   = el('input', { class: 'input input-num', type: 'number', inputmode: 'numeric', value: String(cfg.expireDays), style: 'max-width:110px' });
   const autoIn   = el('input', { type: 'checkbox', checked: cfg.autoSync });
 
   const testOut = el('div', { class: 'small muted', text: '' });
 
   const testBtn = el('button', { class: 'btn', type: 'button', onclick: async () => {
-    config.set({
-      apiBase: apiIn.value.trim(), workspace: wsIn.value.trim(), workspaceKey: keyIn.value.trim(),
-    });
-    testOut.textContent = 'Đang thử kết nối...';
+    testOut.textContent = 'Đang đồng bộ...';
     try {
       const res = await api.health();
-      testOut.textContent = `Kết nối được. Máy chủ: ${res?.db === 'ok' ? 'đã nối MongoDB' : 'chưa nối được MongoDB'}.`;
-      try {
-        await syncNow();
-        toast('Đồng bộ xong', { kind: 'ok' });
-      } catch (err) { toast(err.message, { kind: 'bad', ms: 6000 }); }
+      if (res?.db !== 'ok') { testOut.textContent = 'Máy chủ chưa nối được cơ sở dữ liệu.'; return; }
+      await syncNow();
+      testOut.textContent = 'Đồng bộ xong.';
+      toast('Đồng bộ xong', { kind: 'ok' });
     } catch (err) {
       testOut.textContent = `Lỗi: ${err.message}`;
     }
-  } }, [el('i', { class: 'ph ph-plugs-connected' }), 'Thử kết nối']);
+  } }, [el('i', { class: 'ph ph-arrows-clockwise' }), 'Đồng bộ ngay']);
 
   const counts = collections().map(c => `${c.name}: ${fmt(c.size)}`).join(' · ') || 'chưa có dữ liệu';
 
@@ -50,13 +42,7 @@ export function openSettings() {
   ]);
 
   const paneSync = el('div', { class: 'stack', hidden: true }, [
-    el('p', { class: 'small muted', style: 'margin:0', text: 'Điền địa chỉ máy chủ và mã nhóm để nhiều thiết bị dùng chung số liệu. Bỏ trống nếu chỉ dùng trên máy này.' }),
-    field({ label: 'Địa chỉ máy chủ', control: apiIn, hint: 'Ví dụ: https://quanly-api.vercel.app' }),
-    el('div', { class: 'grid-2' }, [
-      field({ label: 'Mã nhóm', control: wsIn, hint: 'Cùng mã nhóm thì thấy chung dữ liệu.' }),
-      field({ label: 'Khóa bí mật (dự phòng)', control: keyIn, hint: 'Chỉ dùng khi máy chủ bật ALLOW_KEY_AUTH.' }),
-    ]),
-    field({ label: 'Google Client ID', control: gidIn, hint: 'Thường web tự lấy từ máy chủ. Chỉ điền khi cần thử riêng trên máy.' }),
+    el('p', { class: 'small muted', style: 'margin:0', text: 'Số liệu tự đồng bộ lên máy chủ để mọi thiết bị trong nhóm dùng chung.' }),
     el('div', { class: 'row' }, [
       testBtn,
       el('label', { class: 'row', style: 'gap:7px;font-size:14px;cursor:pointer' }, [autoIn, 'Tự đồng bộ']),
@@ -117,11 +103,6 @@ export function openSettings() {
             userName: nameIn.value.trim(),
             orgName: orgIn.value.trim() || 'Quản lý nội bộ',
             branch: branchIn.value.trim(),
-            apiBase: apiIn.value.trim(),
-            offline: !apiIn.value.trim(),
-            workspace: wsIn.value.trim(),
-            workspaceKey: keyIn.value.trim(),
-            googleClientId: gidIn.value.trim(),
             expireDays: Math.max(0, n(daysIn.value, 0)),
             autoSync: autoIn.checked,
           });
