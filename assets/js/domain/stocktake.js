@@ -465,14 +465,18 @@ export function searchItems(query, { limit = 40, rows } = {}) {
     ? all.filter(r => matchesAll(`${r.code} ${r.name} ${r.location}`, q))
     : all;
 
-  const rank = (r) => {
-    if (r.counted === 0) return 0;
-    if (r.bookQty > 0 && r.counted < r.bookQty) return 1;
-    return 2;
-  };
+  // Giống hệt lúc đang đếm: món chưa kiểm ở trên (theo tên), món đã nhập
+  // xuống dưới theo thứ tự nhập, món vừa nhập nằm cuối cùng. Nhờ vậy thoát ra
+  // vào lại, danh sách vẫn y như lúc đang làm.
+  const byName = (a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }) || a.code.localeCompare(b.code, 'vi', { numeric: true });
   return pool
     .slice()
-    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'vi'))
+    .sort((a, b) => {
+      const da = a.entries > 0, db = b.entries > 0;
+      if (da !== db) return da ? 1 : -1;
+      if (!da) return byName(a, b);
+      return String(a.lastAt || '').localeCompare(String(b.lastAt || '')) || byName(a, b);
+    })
     .slice(0, limit);
 }
 

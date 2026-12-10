@@ -284,7 +284,10 @@ export function renderNav() {
         el('span', { text: 'Thêm' }),
       ]));
     }
-    tabs.hidden = false;
+    // Chỉ còn một mục (nhân viên chỉ có Kiểm kê): thanh dưới không để làm gì, ẩn đi.
+    const single = tabs.children.length <= 1;
+    document.documentElement.classList.toggle('no-tabbar', single);
+    tabs.hidden = single;
   }
 }
 

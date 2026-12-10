@@ -310,6 +310,15 @@ a:hover {
   display: none;
 }
 
+/* Chỉ một màn hình: không có thanh dưới, trả lại chỗ trống cho nội dung. */
+.no-tabbar {
+  --tabbar: 0px;
+}
+
+.no-tabbar .tabbar {
+  display: none !important;
+}
+
 /* ---------- Mobile ---------- */
 @media (max-width: 900px) {
   .app {
