@@ -37,8 +37,6 @@ export function showLogin({ onDone } = {}) {
   const nameIn = el('input', { class: 'input', placeholder: 'Họ tên hiển thị', autocomplete: 'name' });
   const codeIn = el('input', { class: 'input', placeholder: 'Mã mời (nếu có)', spellcheck: 'false' });
   const mailIn = el('input', { class: 'input', type: 'email', placeholder: 'ten@congty.com', autocomplete: 'email', spellcheck: 'false' });
-  const apiIn  = el('input', { class: 'input', value: config.get('apiBase') || '', placeholder: 'https://ten-api.vercel.app', spellcheck: 'false' });
-  const wsIn   = el('input', { class: 'input', value: config.get('workspace') || '', placeholder: 'tự lấy từ máy chủ', spellcheck: 'false', autocapitalize: 'off' });
 
   const errBox = el('div', { class: 'banner bad', hidden: true }, [
     el('i', { class: 'ph ph-warning-octagon' }), el('span', { text: '' }),
@@ -59,9 +57,6 @@ export function showLogin({ onDone } = {}) {
     const original = submit.textContent;
     submit.textContent = 'Đang xử lý...';
     try {
-      config.set({ apiBase: apiIn.value.trim() });
-      const typed = wsIn.value.trim().toLowerCase();
-      if (typed && typed !== config.get('workspace')) config.set({ workspace: typed });
       const workspace = auth.workspace();
       if (mode === 'register') {
         await auth.register({
@@ -136,16 +131,6 @@ export function showLogin({ onDone } = {}) {
       form,
       el('div', { class: 'auth-sep' }, [el('span', { text: 'hoặc' })]),
       googleSlot,
-      el('details', { class: 'auth-advanced' }, [
-        el('summary', { text: 'Thiết lập kết nối & chế độ dùng trên máy' }),
-        fieldRow('Địa chỉ máy chủ', apiIn, 'Để trống nếu chỉ dùng một mình trên máy này.'),
-        fieldRow('Mã nhóm', wsIn, 'Thường web tự lấy từ máy chủ. Chỉ sửa khi một máy chủ phục vụ nhiều chi nhánh.'),
-        el('button', { class: 'btn btn-block', type: 'button', onclick: () => {
-          config.set({ apiBase: '', offline: true });
-          hideLogin(); onDone?.();
-          toast('Đang dùng chế độ một mình, dữ liệu chỉ lưu trên máy này', { ms: 5000 });
-        } }, [el('i', { class: 'ph ph-hard-drives' }), 'Dùng một mình trên máy này']),
-      ]),
     ]),
   );
 

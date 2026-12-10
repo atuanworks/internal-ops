@@ -2736,25 +2736,6 @@ dialog.modal::backdrop {
   background: var(--line);
 }
 
-.auth-advanced {
-  margin-top: 16px;
-  font-size: 13.5px;
-  border-top: 1px solid var(--line-soft);
-  padding-top: 10px;
-}
-
-.auth-advanced summary {
-  cursor: pointer;
-  color: var(--fg-muted);
-  padding: 4px 0;
-  font-weight: 550;
-}
-
-.auth-advanced>.field,
-.auth-advanced>.btn {
-  margin-top: 10px;
-}
-
 /* ---------- Nhật ký: dòng thời gian ---------- */
 .filter-row {
   display: flex;
