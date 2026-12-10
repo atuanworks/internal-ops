@@ -652,6 +652,9 @@ function mount({ view, params }) {
     };
     saveBtn.addEventListener('click', submit);
     okIn.addEventListener('input', () => { okDaSua = true; paintSave(); });
+    // Chạm vào ô số là chọn hết số đang có: gõ 1000 thì ra 1000, không thành 11000.
+    okIn.addEventListener('focus', () => requestAnimationFrame(() => okIn.select()));
+    okIn.addEventListener('mouseup', (e) => e.preventDefault());
     // Gõ số hư mà chưa đụng ô số đếm (vẫn là 1 mặc định): hiểu là chỉ ghi hàng hư,
     // nên ô số đếm về 0, khỏi ghi nhầm thêm 1 cái đủ.
     dmgIn.addEventListener('input', () => {
